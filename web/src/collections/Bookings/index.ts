@@ -4,7 +4,7 @@ import { APIError } from 'payload'
 
 import { adminOrManager } from '../../access/adminOrManager'
 import { anyone } from '../../access/anyone'
-import { rateLimit } from '@/server/ugc/rateLimit'
+import { rateLimit } from '@/server/rate-limit/fixedWindow'
 import { clientIp, isContentStaff } from '@/server/ugc/ugc'
 
 export const Bookings: CollectionConfig<'bookings'> = {

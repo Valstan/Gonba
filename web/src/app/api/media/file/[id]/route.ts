@@ -6,7 +6,7 @@ import { Readable } from 'stream'
 import { pipeline } from 'stream/promises'
 import { getPayload } from 'payload'
 
-import { checkRateLimit } from '@/server/rate-limit/inMemory'
+import { checkRateLimit } from '@/server/rate-limit/fixedWindow'
 import { getDownloadUrl, YandexDiskError } from '@/server/integrations/yandex-disk'
 import { getRequestIpHash } from '@/utilities/getRequestIpHash'
 

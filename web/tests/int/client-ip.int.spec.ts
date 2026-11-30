@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { clientIp } from '@/server/ugc/ugc'
 import { extractClientIp } from '@/utilities/clientIp'
 import { getRequestIpHash, hashIp } from '@/utilities/getRequestIpHash'
-import { rateLimit } from '@/server/ugc/rateLimit'
+import { rateLimit } from '@/server/rate-limit/fixedWindow'
 
 /**
  * IP клиента берётся **с доверенного хопа**, а не с того, который назвал сам клиент.

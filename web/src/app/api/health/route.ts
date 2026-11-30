@@ -6,12 +6,21 @@ import { summarizeVkSyncHealth, type VkSyncHealth } from '@/server/integrations/
 const HEALTH_TIMEOUT_MS = Number(process.env.HEALTHCHECK_TIMEOUT_MS || 3000)
 
 const withTimeout = async <T>(promise: Promise<T>, timeoutMs: number): Promise<T> => {
-  return await Promise.race([
-    promise,
-    new Promise<T>((_, reject) => {
-      setTimeout(() => reject(new Error(`Healthcheck timed out after ${timeoutMs}ms`)), timeoutMs)
-    }),
-  ])
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`Healthcheck timed out after ${timeoutMs}ms`)), timeoutMs)
+      }),
+    ])
+  } finally {
+    // Таймер снимаем в любом случае. Раньше он оставался висеть до срабатывания:
+    // каждый вызов /api/health (а его зовёт внешний мониторинг) оставлял после
+    // себя таймер на timeoutMs — под потоком запросов это десятки висящих таймеров
+    // в одном процессе. Результат гонки не меняется, меняется только уборка.
+    if (timer) clearTimeout(timer)
+  }
 }
 
 /**

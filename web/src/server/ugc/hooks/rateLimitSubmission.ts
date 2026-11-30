@@ -2,8 +2,8 @@ import type { CollectionBeforeValidateHook } from 'payload'
 
 import { APIError } from 'payload'
 
+import { rateLimit } from '@/server/rate-limit/fixedWindow'
 import { containsProfanity } from '../profanity'
-import { rateLimit } from '../rateLimit'
 import { isAllowedMime } from '../s3'
 import {
   clampText,

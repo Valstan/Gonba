@@ -4,8 +4,9 @@ import { getPayload } from 'payload'
 import type { Booking } from '@/payload-types'
 import { validateBookingInput } from '@/server/booking/validateBooking'
 import { sendBookingNotification } from '@/server/notifications/sendBookingNotification'
-import { rateLimit } from '@/server/ugc/rateLimit'
+import { rateLimit } from '@/server/rate-limit/fixedWindow'
 import { clientIp } from '@/server/ugc/ugc'
+import { readJsonObject } from '@/utilities/requestBody'
 
 export async function POST(request: Request) {
   // Анти-абьюз публичной записи (F5 из аудита write-authz): 20 заявок / 10 мин / IP.
@@ -18,7 +19,14 @@ export async function POST(request: Request) {
   }
 
   const payload = await getPayload({ config: configPromise })
-  const body = (await request.json()) as Record<string, unknown>
+
+  // Тело клиент контролирует целиком, и оно приходит битым чаще, чем кажется.
+  // Раньше разбор стоял вне try/catch → битое тело роняло маршрут в 500; остальные
+  // маршруты (/api/ugc/*, /api/media/*) отдавали 400. Теперь — тот же 400.
+  const body = await readJsonObject(request)
+  if (!body) {
+    return Response.json({ errors: ['Некорректное тело запроса'] }, { status: 400 })
+  }
 
   const toNumber = (value: unknown) => {
     if (typeof value === 'number' && Number.isFinite(value)) return value

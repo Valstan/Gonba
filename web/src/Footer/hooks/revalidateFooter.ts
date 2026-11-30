@@ -1,13 +1,7 @@
-import type { GlobalAfterChangeHook } from 'payload'
+import { makeGlobalRevalidateHook } from '@/utilities/revalidateHooks'
 
-import { safeRevalidateTag } from '@/utilities/safeRevalidate'
-
-export const revalidateFooter: GlobalAfterChangeHook = ({ doc, req: { payload, context } }) => {
-  if (!context.disableRevalidate) {
-    payload.logger.info(`Revalidating footer`)
-
-    safeRevalidateTag('global_footer')
-  }
-
-  return doc
-}
+/**
+ * Ревалидация кэша глобала «Подвал» — общее ядро в `utilities/revalidateHooks.ts`.
+ * Поведение прежнее: при `context.disableRevalidate` не сбрасываем ничего.
+ */
+export const revalidateFooter = makeGlobalRevalidateHook('global_footer', 'footer')
