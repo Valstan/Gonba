@@ -345,4 +345,28 @@ describe('маршруты Яндекс.Диска — битое тело да�
     const body = (await res.json()) as { data?: { href?: string } }
     expect(body.data?.href).toBe('https://upload.test/put')
   })
+
+  it('не-строковый путь не превращается в «[object Object]» на Диске', async () => {
+    const requested: string[] = []
+    globalThis.fetch = (async (input: unknown) => {
+      requested.push(String(input))
+      return jsonResponse({})
+    }) as typeof fetch
+
+    const { handleYadiskPost } = await import('@/server/endpoints/yadisk/list-actions')
+    const res = await handleYadiskPost(
+      new Request('https://gonba.test/api/yadisk', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'create-folder', path: { junk: true }, name: 'ok' }),
+      }),
+    )
+
+    // Раньше `String(body.path)` давало «[object Object]», и такая папка
+    // создавалась на Я.Диске по-настоящему. Теперь путь не-строки = «пути нет»
+    // (для create-folder это корень), и мусорного имени на Диске не возникает.
+    expect(requested.join(' ')).not.toContain('[object Object]')
+    expect(res.status).toBe(200)
+    expect(decodeURIComponent(requested.join(' '))).toContain('/ok')
+  })
 })
