@@ -10,7 +10,26 @@ on:
 
 jobs:
   web-quality:
-    runs-on: ubuntu-latest
+    # Пин на ubuntu-24.04, а не `ubuntu-latest`.
+    #
+    # Грабли (замерено 30.11.2026): `ubuntu-latest` мигрировал на образ
+    # ubuntu26.04, а Playwright 1.56.1 (закреплён в package.json и
+    # package-lock.json) не поддерживает chromium на ubuntu26.04 — шаг
+    # «Install Playwright browser» падает с
+    #   "Cannot install dependencies for ubuntu26.04-x64 with Playwright 1.56.1"
+    # и роняет джобу целиком. Красный гейт валит ЛЮБОЙ PR в репозитории,
+    # включая полностью документационные.
+    #
+    # Почему пин образа, а не обновление Playwright: обновление playwright —
+    # это изменение зависимости и e2e-тестов, то есть отдельный объём и
+    # отдельный риск; пин образа — одна строка, обратимая и не трогающая
+    # код. Версия образа фиксируется явно, чтобы гейт не «поплыл» вместе с
+    # образом: ubuntu-latest уже показал, чем это кончается.
+    #
+    # Триггер возврата: обновление Playwright до версии, поддерживающей
+    # ubuntu26.04 — тогда пин можно снять (проверить: npx playwright install
+    # --dry-run на ubuntu26.04-образе).
+    runs-on: ubuntu-24.04
     services:
       postgres:
         image: postgres:16-alpine
