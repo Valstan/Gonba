@@ -10,10 +10,12 @@ import {
   getYandexErrorFromResponse,
   listYandexDisk,
   moveYandexResource,
+  normalizeApiPath,
   resolveDiskPath,
   YandexDiskError,
 } from '@/server/integrations/yandex-disk'
 import { requireAdmin } from '@/server/auth/requireAdmin'
+import { readJsonObject } from '@/utilities/requestBody'
 
 const sanitizeName = (name: string) => name.replaceAll('/', '').trim()
 
@@ -29,24 +31,6 @@ const splitName = (name: string) => {
   const idx = name.lastIndexOf('.')
   if (idx <= 0) return { base: name, ext: '' }
   return { base: name.slice(0, idx), ext: name.slice(idx) }
-}
-
-const normalizeApiPath = (value: string) => {
-  let targetPath = value.trim()
-  if (
-    targetPath.startsWith('/disk:') ||
-    targetPath.startsWith('/app:') ||
-    targetPath.startsWith('/urn:')
-  ) {
-    targetPath = targetPath.slice(1)
-  }
-  if (targetPath.startsWith('disk:')) {
-    return targetPath.replace(/^disk:/, '')
-  }
-  if (targetPath.startsWith('app:')) {
-    return targetPath.replace(/^app:/, '')
-  }
-  return targetPath
 }
 
 const updateMediaPathsForMove = async (from: string, to: string, isDir: boolean) => {
@@ -141,14 +125,29 @@ export async function handleYadiskPost(request: Request) {
     return Response.json({ error: auth.message }, { status: auth.status })
   }
 
-  const body = (await request.json()) as Record<string, string | boolean | number>
-  const action = body.action
+  // Разбор тела — через общий `readJsonObject`: битое тело это «край», а не сбой,
+  // и он обязан давать 400, а не 500. Раньше разбор стоял ВНЕ try/catch, и
+  // оборванный запрос ронял маршрут в 500 — ровно то, что в #365 починили на
+  // `/api/bookings` и на `/api/ugc/*` (см. `utilities/requestBody.ts`).
+  const raw = await readJsonObject(request)
+  if (!raw) {
+    return Response.json({ error: 'Некорректное тело запроса' }, { status: 400 })
+  }
+  const body = raw as Record<string, string | boolean | number>
+  const action = typeof body.action === 'string' ? body.action : ''
+
+  // Пути и имена — только строки. Раньше сюда шло `String(body.path || '/')`, и
+  // не-строка (например, объект) превращалась в «[object Object]» — такой путь
+  // уходил на Диск как настоящее имя: `create-folder` создавал папку
+  // «[object Object]», а `delete`/`move` целились в несуществующий путь.
+  // Теперь не-строка — это «пути нет», и действие уходит в 400.
+  const str = (value: unknown): string => (typeof value === 'string' ? value : '')
 
   try {
     switch (action) {
       case 'create-folder': {
-        const basePath = normalizeApiPath(String(body.path || '/'))
-        const name = sanitizeName(String(body.name || ''))
+        const basePath = normalizeApiPath(str(body.path) || '/')
+        const name = sanitizeName(str(body.name))
         if (!name) return Response.json({ error: 'Требуется имя папки' }, { status: 400 })
         await ensureYandexPath(basePath)
         const fullPath = basePath === '/' ? `/${name}` : `${basePath}/${name}`
@@ -156,14 +155,14 @@ export async function handleYadiskPost(request: Request) {
         return Response.json({ ok: true })
       }
       case 'delete': {
-        const target = body.path ? normalizeApiPath(String(body.path)) : ''
+        const target = body.path ? normalizeApiPath(str(body.path)) : ''
         if (!target) return Response.json({ error: 'Требуется путь' }, { status: 400 })
         await deleteYandexResource(target)
         return Response.json({ ok: true })
       }
       case 'move': {
-        const from = body.from ? normalizeApiPath(String(body.from)) : ''
-        const to = body.to ? normalizeApiPath(String(body.to)) : ''
+        const from = body.from ? normalizeApiPath(str(body.from)) : ''
+        const to = body.to ? normalizeApiPath(str(body.to)) : ''
         if (!from || !to) {
           return Response.json({ error: 'Требуются пути откуда и куда' }, { status: 400 })
         }
@@ -183,8 +182,8 @@ export async function handleYadiskPost(request: Request) {
         return Response.json({ ok: true })
       }
       case 'copy': {
-        const from = body.from ? normalizeApiPath(String(body.from)) : ''
-        const to = body.to ? normalizeApiPath(String(body.to)) : ''
+        const from = body.from ? normalizeApiPath(str(body.from)) : ''
+        const to = body.to ? normalizeApiPath(str(body.to)) : ''
         if (!from || !to) {
           return Response.json({ error: 'Требуются пути откуда и куда' }, { status: 400 })
         }
@@ -194,8 +193,8 @@ export async function handleYadiskPost(request: Request) {
         return Response.json({ ok: true })
       }
       case 'rename': {
-        const from = body.path ? normalizeApiPath(String(body.path)) : ''
-        const newNameRaw = sanitizeName(String(body.newName || ''))
+        const from = body.path ? normalizeApiPath(str(body.path)) : ''
+        const newNameRaw = sanitizeName(str(body.newName))
         if (!from || !newNameRaw) {
           return Response.json({ error: 'Требуются путь и новое имя' }, { status: 400 })
         }
@@ -211,7 +210,7 @@ export async function handleYadiskPost(request: Request) {
         return Response.json({ ok: true, to })
       }
       case 'resolve': {
-        const targetPath = normalizeApiPath(String(body.path || '/'))
+        const targetPath = normalizeApiPath(str(body.path) || '/')
         return Response.json({ fullPath: resolveDiskPath(targetPath) })
       }
       default:

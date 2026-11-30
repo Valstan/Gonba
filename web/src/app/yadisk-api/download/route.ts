@@ -1,19 +1,6 @@
 import { requireAdmin } from '@/server/auth/requireAdmin'
-import { getDownloadUrl, YandexDiskError } from '@/server/integrations/yandex-disk'
-
-const normalizeApiPath = (value: string) => {
-  let path = value.trim()
-  if (path.startsWith('/disk:') || path.startsWith('/app:') || path.startsWith('/urn:')) {
-    path = path.slice(1)
-  }
-  if (path.startsWith('disk:')) {
-    return path.replace(/^disk:/, '')
-  }
-  if (path.startsWith('app:')) {
-    return path.replace(/^app:/, '')
-  }
-  return path
-}
+import { getDownloadUrl, normalizeApiPath, YandexDiskError } from '@/server/integrations/yandex-disk'
+import { readJsonObject } from '@/utilities/requestBody'
 
 export async function POST(request: Request) {
   const auth = await requireAdmin(request)
@@ -21,8 +8,12 @@ export async function POST(request: Request) {
     return Response.json({ error: auth.message }, { status: auth.status })
   }
 
-  const body = (await request.json()) as Record<string, string>
-  const path = body.path ? normalizeApiPath(body.path) : ''
+  // Битое тело — «край», а не сбой: 400, не 500 (общий `readJsonObject`).
+  const raw = await readJsonObject(request)
+  if (!raw) {
+    return Response.json({ error: 'Некорректное тело запроса' }, { status: 400 })
+  }
+  const path = typeof raw.path === 'string' ? normalizeApiPath(raw.path) : ''
 
   if (!path) {
     return Response.json({ error: 'Требуется путь' }, { status: 400 })

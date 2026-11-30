@@ -10,6 +10,7 @@ import {
   getPublicDownloadUrl,
   getYandexResource,
   listYandexDiskFolder,
+  normalizeApiPath,
   YandexDiskError,
 } from '@/server/integrations/yandex-disk'
 
@@ -30,17 +31,6 @@ type MediaLikeDoc = {
 }
 
 const IMAGE_EXT_RE = /\.(jpg|jpeg|png|gif|webp|bmp|svg|heic|avif)$/i
-
-const normalizeApiPath = (value: string) => {
-  let input = (value || '').trim()
-  if (!input) return ''
-  if (input.startsWith('/disk:') || input.startsWith('/app:') || input.startsWith('/urn:')) {
-    input = input.slice(1)
-  }
-  if (input.startsWith('disk:')) return input.replace(/^disk:/, '')
-  if (input.startsWith('app:')) return input.replace(/^app:/, '')
-  return input
-}
 
 const normalizeForCompare = (value?: string | null) => {
   const normalized = normalizeApiPath(value || '')

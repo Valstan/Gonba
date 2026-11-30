@@ -1,19 +1,5 @@
 import { requireAdmin } from '@/server/auth/requireAdmin'
-import { getDownloadUrl, YandexDiskError } from '@/server/integrations/yandex-disk'
-
-const normalizeApiPath = (value: string) => {
-  let path = value.trim()
-  if (path.startsWith('/disk:') || path.startsWith('/app:') || path.startsWith('/urn:')) {
-    path = path.slice(1)
-  }
-  if (path.startsWith('disk:')) {
-    return path.replace(/^disk:/, '')
-  }
-  if (path.startsWith('app:')) {
-    return path.replace(/^app:/, '')
-  }
-  return path
-}
+import { getDownloadUrl, normalizeApiPath, YandexDiskError } from '@/server/integrations/yandex-disk'
 
 export async function GET(request: Request) {
   const auth = await requireAdmin(request)
