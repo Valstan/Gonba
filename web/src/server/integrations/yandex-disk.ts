@@ -165,19 +165,15 @@ export const yandexFetch = async (
   init: RequestInit,
   operation: string,
   createBody?: BodyFactory,
-): Promise<Response> =>
-  withRetry(
-    url,
-    {
-      ...init,
-      headers: {
-        ...getHeaders(),
-        ...(init.headers as Record<string, string> | undefined),
-      },
-    },
-    operation,
-    createBody,
-  )
+): Promise<Response> => {
+  // Заголовки собираем через `Headers`, а не разбросом объекта: у экземпляра
+  // `Headers` нет собственных перечислимых свойств, и `{...init.headers}`
+  // молча ПОТЕРЯЛ бы заголовки вызывающего. Токен имеет приоритет над
+  // заголовком вызывающего — иначе можно было бы подсунуть свой.
+  const headers = new Headers(init.headers)
+  headers.set('Authorization', getHeaders().Authorization)
+  return withRetry(url, { ...init, headers }, operation, createBody)
+}
 
 const getBasePath = () => {
   const base = process.env.YANDEX_DISK_BASE_PATH || '/'

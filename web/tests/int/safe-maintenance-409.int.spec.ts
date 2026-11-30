@@ -150,6 +150,73 @@ describe('uploadLocalFileToYandex — повтор берёт свежее те�
 /* ─────────────── 2. нормализация пути: одна реализация ─────────────── */
 
 /**
+ * Заголовки общего клиента: токен Я.Диска на месте, заголовки вызывающего не
+ * теряются, а чужой Authorization подменяется токеном.
+ *
+ * Ловушка, которую это закрывает: разброс объекта `{...init.headers}` у
+ * экземпляра `Headers` молча даёт пустой результат — заголовки вызывающего
+ * исчезают, и ошибка видна только как «Диск не отвечает».
+ */
+describe('yandexFetch — заголовки', () => {
+  let seen: Headers | null = null
+
+  beforeEach(async () => {
+    process.env.YANDEX_DISK_TOKEN = 'test-token'
+    seen = null
+    globalThis.fetch = (async (_input: unknown, init?: RequestInit) => {
+      seen = new Headers(init?.headers)
+      return new Response('ok', { status: 200 })
+    }) as typeof fetch
+  })
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch
+    delete process.env.YANDEX_DISK_TOKEN
+  })
+
+  it('токен подставляется, заголовок вызывающего сохраняется', async () => {
+    const { yandexFetch } = await import('@/server/integrations/yandex-disk')
+    await yandexFetch('https://cloud-api.yandex.net/v1/disk/resources', {
+      headers: { Accept: 'application/json' },
+    }, 'test')
+
+    expect(seen?.get('authorization')).toBe('OAuth test-token')
+    expect(seen?.get('accept')).toBe('application/json')
+  })
+
+  it('экземпляр Headers вызывающего не теряется (а не молча пустеет)', async () => {
+    const { yandexFetch } = await import('@/server/integrations/yandex-disk')
+    await yandexFetch(
+      'https://cloud-api.yandex.net/v1/disk/resources',
+      { headers: new Headers({ 'X-Test': 'kept' }) },
+      'test',
+    )
+
+    expect(seen?.get('x-test')).toBe('kept')
+    expect(seen?.get('authorization')).toBe('OAuth test-token')
+  })
+
+  it('свой Authorization вызывающего не проходит — токен важнее', async () => {
+    const { yandexFetch } = await import('@/server/integrations/yandex-disk')
+    await yandexFetch(
+      'https://cloud-api.yandex.net/v1/disk/resources',
+      { headers: { Authorization: 'Bearer foreign-token' } },
+      'test',
+    )
+
+    expect(seen?.get('authorization')).toBe('OAuth test-token')
+  })
+
+  it('без токена — прежний текст ошибки', async () => {
+    delete process.env.YANDEX_DISK_TOKEN
+    const { yandexFetch } = await import('@/server/integrations/yandex-disk')
+
+    await expect(
+      yandexFetch('https://cloud-api.yandex.net/v1/disk/resources', {}, 'test'),
+    ).rejects.toThrow('YANDEX_DISK_TOKEN is not configured')
+  })
+})
+/**
  * Прежние копии `normalizeApiPath` — эталон поведения. Собраны из шести файлов
  * (два написаны «в столбик», четыре — в одну строку), но по сути это две
  * реализации: «списочная» и «короткая».
