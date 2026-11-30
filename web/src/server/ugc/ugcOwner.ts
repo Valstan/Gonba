@@ -2,7 +2,8 @@ import config from '@payload-config'
 import { getPayload, type Payload } from 'payload'
 
 import { rateLimit } from '@/server/rate-limit/fixedWindow'
-import { clientIp, ownerHashFromHeaders } from './ugc'
+import { hasAnyRole } from '@/server/auth/roles'
+import { clientIp, CONTENT_STAFF_ROLES, ownerHashFromHeaders } from './ugc'
 import { visitorFromHeaders } from './visitorSession'
 
 // Серверная обвязка эндпоинтов /api/ugc/* «удалить/править своё».
@@ -20,12 +21,13 @@ export async function getPayloadClient(): Promise<Payload> {
   return cached
 }
 
-/** true, если запрос аутентифицирован как персонал (admin/editor). */
+/** true, если запрос аутентифицирован как персонал (admin|editor). */
 export async function isStaffRequest(payload: Payload, headers: Headers): Promise<boolean> {
   try {
     const { user } = await payload.auth({ headers })
-    const roles = (user as { roles?: unknown } | null)?.roles
-    return Array.isArray(roles) && (roles.includes('admin') || roles.includes('editor'))
+    // Тот же набор ролей, что и у остальных UGC-предохранителей (CONTENT_STAFF_ROLES):
+    // персонал контента. Своей копии списка здесь больше нет.
+    return hasAnyRole(user, CONTENT_STAFF_ROLES)
   } catch {
     return false
   }

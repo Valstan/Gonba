@@ -6,22 +6,6 @@ import { unstable_cache } from 'next/cache'
 
 type Collection = keyof Config['collections']
 
-async function getDocumentBySlug(collection: Collection, slug: string, depth = 0) {
-  const payload = await getPayload({ config: configPromise })
-
-  const page = await payload.find({
-    collection,
-    depth,
-    where: {
-      slug: {
-        equals: slug,
-      },
-    },
-  })
-
-  return page.docs[0]
-}
-
 async function getDocumentByID(collection: Collection, id: string, depth = 0) {
   const payload = await getPayload({ config: configPromise })
 
@@ -32,14 +16,6 @@ async function getDocumentByID(collection: Collection, id: string, depth = 0) {
     disableErrors: true,
   })
 }
-
-/**
- * Returns a unstable_cache function mapped with the cache tag for the slug
- */
-export const getCachedDocumentBySlug = (collection: Collection, slug: string) =>
-  unstable_cache(async () => getDocumentBySlug(collection, slug), ['slug', collection, slug], {
-    tags: [`${collection}_${slug}`],
-  })
 
 /**
  * Returns a unstable_cache function mapped with the cache tag for the document id

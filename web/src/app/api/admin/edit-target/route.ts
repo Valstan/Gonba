@@ -45,27 +45,7 @@ const splitSegments = (pathname: string) =>
     .map((segment) => segment.trim())
     .filter(Boolean)
 
-const findPageBySlug = async (payload: Awaited<ReturnType<typeof getPayload>>, slug: string) => {
-  const result = await payload.find({
-    collection: 'pages',
-    limit: 1,
-    where: {
-      slug: {
-        equals: slug,
-      },
-    },
-    overrideAccess: true,
-    select: {
-      id: true,
-      title: true,
-      slug: true,
-    },
-  })
-
-  return (result.docs[0] as AdminDoc | undefined) ?? null
-}
-
-const findByCollection = async (
+const findBySlug = async (
   payload: Awaited<ReturnType<typeof getPayload>>,
   collection: EditableCollection,
   slug: string,
@@ -102,7 +82,7 @@ export async function GET(request: Request) {
 
   if (segments.length === 0) {
     const payload = await getPayload({ config: configPromise })
-    const rootDoc = await findPageBySlug(payload, 'home')
+    const rootDoc = await findBySlug(payload, 'pages', 'home')
     if (!rootDoc) {
       return Response.json({ found: false })
     }
@@ -132,8 +112,8 @@ export async function GET(request: Request) {
 
   const payload = await getPayload({ config: configPromise })
   const doc = collection
-    ? await findByCollection(payload, targetCollection, slug)
-    : await findPageBySlug(payload, slug)
+    ? await findBySlug(payload, targetCollection, slug)
+    : await findBySlug(payload, 'pages', slug)
 
   if (!doc) {
     return Response.json({ found: false })

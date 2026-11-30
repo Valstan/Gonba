@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 
 import { deleteObject } from '@/server/ugc/s3'
 import { isKeyReferencedByAnotherSubmission, selectDeletableKeys } from '@/server/ugc/referencedKeys'
+import { findByIdOrNull } from '@/server/payload/findById'
 import { getPayloadClient, isOwnerOf, isStaffRequest, mutateRateOk } from '@/server/ugc/ugcOwner'
 import { readIntegerId, readJsonObject } from '@/utilities/requestBody'
 
@@ -23,17 +24,15 @@ export async function POST(req: Request) {
   if (!id) return NextResponse.json({ error: 'Не указана публикация.' }, { status: 400 })
 
   const payload = await getPayloadClient()
-  let sub: {
+  const sub = await findByIdOrNull<{
     status?: string | null
     ownerHash?: string | null
     ownerVisitor?: number | null
     objectKey?: string | null
     posterKey?: string | null
     media?: MediaRow[] | null
-  }
-  try {
-    sub = await payload.findByID({ collection: 'submissions', id, depth: 0, overrideAccess: true })
-  } catch {
+  }>(payload, 'submissions', id)
+  if (!sub) {
     return NextResponse.json({ error: 'Публикация не найдена.' }, { status: 404 })
   }
 

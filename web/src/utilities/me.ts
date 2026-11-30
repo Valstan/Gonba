@@ -40,7 +40,7 @@ export async function fetchMe(): Promise<MeUser> {
   }
 }
 
-/** true, если у пользователя есть роль admin/manager/editor. */
+/** true, если у пользователя есть роль admin или editor (см. EDITOR_ROLES выше). */
 export function isAdminUser(user: MeUser): boolean {
   if (!user) return false
   const roles = Array.isArray(user.roles) ? user.roles : []

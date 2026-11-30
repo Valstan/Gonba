@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server'
 import { containsProfanity } from '@/server/ugc/profanity'
 import { clampText } from '@/server/ugc/ugc'
 import { getPayloadClient, isOwnerOf, isStaffRequest, mutateRateOk } from '@/server/ugc/ugcOwner'
+import { findByIdOrNull } from '@/server/payload/findById'
 import { readIntegerId, readJsonObject } from '@/utilities/requestBody'
 
 // Редактировать «свой» комментарий (автор по токену) ИЛИ любой (персонал). Новый текст
@@ -29,10 +30,12 @@ export async function POST(req: Request) {
   }
 
   const payload = await getPayloadClient()
-  let comment: { status?: string | null; ownerHash?: string | null; ownerVisitor?: number | null }
-  try {
-    comment = await payload.findByID({ collection: 'submission-comments', id, depth: 0, overrideAccess: true })
-  } catch {
+  const comment = await findByIdOrNull<{
+    status?: string | null
+    ownerHash?: string | null
+    ownerVisitor?: number | null
+  }>(payload, 'submission-comments', id)
+  if (!comment) {
     return NextResponse.json({ error: 'Комментарий не найден.' }, { status: 404 })
   }
   if (comment.status === 'removed') {

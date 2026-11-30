@@ -76,8 +76,6 @@ export const FormBlock: React.FC<
 
           const res = await req.json()
 
-          clearTimeout(loadingTimerID)
-
           if (req.status >= 400) {
             setIsLoading(false)
 
@@ -105,6 +103,13 @@ export const FormBlock: React.FC<
           setError({
             message: 'Something went wrong.',
           })
+        } finally {
+          // Таймер индикатора снимаем на ЛЮБОМ исходе. Раньше `clearTimeout` стоял
+          // только на успешном пути (сразу после `await req.json()`), и при сетевой
+          // ошибке или не-JSON ответе таймер срабатывал через секунду ПОСЛЕ того,
+          // как catch уже снял `isLoading` → форма навсегда застревала с надписью
+          // «Loading, please wait...» и без возможности отправить форму заново.
+          clearTimeout(loadingTimerID)
         }
       }
 

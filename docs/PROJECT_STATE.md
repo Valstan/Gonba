@@ -40,6 +40,8 @@ web/
 │   ├── components/           — переиспользуемые UI и доменные компоненты
 │   ├── server/integrations/  — интеграции (yandex-disk, vk-auto-sync, vk-import)
 │   ├── server/rate-limit/    — единый in-memory rate limit (fixed window)
+│   ├── server/auth/          — роли и гейты доступа (requireAdmin, hasAnyRole)
+│   ├── server/payload/       — общие хелперы Local API (загрузка документа по id)
 │   ├── hooks/, access/, fields/, blocks/ — типичные Payload-куски
 │   ├── payload.config.ts     — главный конфиг Payload
 │   └── payload-types.ts      — auto-generated (gitignored)
@@ -73,6 +75,8 @@ CLAUDE.md / GEMINI.md / QWEN.md — тонкие адаптеры к AGENTS.md
 | **Интеграции** | `web/src/server/integrations/` | Я.Диск (медиа-хранилище), VK (автоимпорт постов), DeepSeek (классификация), SARAFAN-gateway | вызываются хуками и таймером, не из фронта |
 | **Медиа** | `web/src/server/integrations/yandex-disk.ts`, `web/src/app/api/media/` | Я.Диск — первичное хранилище, локалка — TTL-кэш (30 дней) | proxy endpoint `/api/media/file/[id]` → Я.Диск; очистка — `gonba-media-cache.timer` |
 | **Предохранители (rate-limit)** | `web/src/server/rate-limit/fixedWindow.ts` | единый in-memory fixed-window счётчик запросов; две формы ответа под прежние вызовы (`rateLimit`, `checkRateLimit`) | зовут UGC-хуки, `/api/ugc/*`, `/api/bookings`, медиа-прокси, чат; **без `server-only`** — его тянет `payload.config.ts` |
+| **Доступ (роли и гейты)** | `web/src/server/auth/roles.ts`, `web/src/server/auth/requireAdmin.ts` | единая механика «есть ли у пользователя роль из набора» (`hasAnyRole`) + гейт `requireAdmin` (admin\|manager) | зовут API-маршруты, UGC-ownership, `jobs.access.run` в `payload.config.ts`; **набор ролей остаётся на своём месте** — у каждого гейта своя политика |
+| **Local API (поиск по id)** | `web/src/server/payload/findById.ts` | загрузка документа по id с честным разделением «нет документа» (404) и «сбой хранилища» (500) | зовут `/api/ugc/*`, `/api/media/*`, UGC-хуки (`assertVisibleTarget`) |
 | **UGC** | `web/src/server/ugc/` | комментарии, реакции, жалобы, просмотры, антипрофан | дёргается хуками коллекций `Submissions*` и `ContentReports`; лимиты берёт из `server/rate-limit/` |
 | **SEO и поиск** | `web/src/seo/`, `web/src/search/` | метаданные, JSON-LD, синонимы, переиндексация | `search:beforeSync` → FTS-индекс; `npm run search:reindex` |
 | **Секреты** | `web/src/server/secrets/` | bootstrap из комнаты КАРМАНА, allowlist runtime-секретов | вызывается из `web/src/instrumentation.ts` до старта рантайма |
@@ -107,6 +111,11 @@ GitHub: push ──► ci.yml (web-quality) ──► workflow_run ──► dep
 - **Медиа**: Я.Диск — источник истины, локалка — кэш. Удаление в админке тянет удаление с Я.Диска через `afterDelete`.
 - **Деплой строго по одному:** второй деплой в окно первого рвёт `EXPECTED_SHA` — и на прод остаётся старая версия.
 - **Версионированные глобалы (`header`, `footer`)** кэшируются отдельно от документов.
+- **«Документа нет» ≠ «хранилище упало».** Payload сам различает: отсутствующий
+  документ → `NotFound` (status 404), обрыв БД/таймаут пула → ошибка без 404. Раньше
+  пять маршрутов и UGC-хуки ловили **любую** ошибку `catch`-ом и отдавали 404 — сбой
+  хранилища выглядел как отсутствие записи. Теперь различение живёт в
+  `server/payload/findById.ts`: `null` = «документа нет», всё остальное пробрасывается.
 
 ### Маршрут приёма нового промта
 

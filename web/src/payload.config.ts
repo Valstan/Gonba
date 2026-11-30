@@ -33,6 +33,7 @@ import { plugins } from './plugins'
 import { defaultLexical } from '@/fields/defaultLexical'
 import { translations } from '@payloadcms/translations/all'
 import { getServerSideURL } from './utilities/getURL'
+import { hasAnyRole } from './server/auth/roles'
 import { cleanupYandexTrash } from './server/integrations/yandex-disk'
 import { syncAllVkSources } from './server/integrations/vk-auto-sync'
 
@@ -171,8 +172,7 @@ export default buildConfig({
       run: ({ req }: { req: PayloadRequest }): boolean => {
         // Admin-роли могут запускать jobs через админку; рядовой logged-in
         // пользователь — нет (раньше `if (req.user) return true` пускал всех).
-        const roles = req.user && Array.isArray(req.user.roles) ? (req.user.roles as string[]) : []
-        if (roles.some((r) => r === 'admin' || r === 'editor' || r === 'manager')) return true
+        if (hasAnyRole(req.user, ['admin', 'editor', 'manager'])) return true
 
         const secret = process.env.CRON_SECRET
         if (!secret) return false

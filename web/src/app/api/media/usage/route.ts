@@ -2,6 +2,7 @@ import configPromise from '@payload-config'
 import { createPayloadRequest } from 'payload'
 
 import { findMediaUsage } from '@/server/media-usage/findMediaUsage'
+import { hasAnyRole } from '@/server/auth/roles'
 
 /**
  * GET /api/media/usage?id=<mediaId>
@@ -19,8 +20,8 @@ export async function GET(request: Request) {
   if (!user) {
     return Response.json({ error: 'Unauthorized' }, { status: 401 })
   }
-  const roles = Array.isArray(user.roles) ? user.roles : []
-  if (!roles.some((r) => r === 'admin' || r === 'editor' || r === 'manager')) {
+  // Тот же набор ролей, что умеет управлять медиатекой (admin|editor|manager).
+  if (!hasAnyRole(user, ['admin', 'editor', 'manager'])) {
     return Response.json({ error: 'Forbidden' }, { status: 403 })
   }
 
