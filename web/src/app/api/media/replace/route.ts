@@ -2,6 +2,8 @@ import configPromise from '@payload-config'
 import { createPayloadRequest } from 'payload'
 
 import { mergeMediaInto } from '@/server/media-usage/repoint'
+import { findByIdOrNull } from '@/server/payload/findById'
+import { hasAnyRole } from '@/server/auth/roles'
 
 /**
  * POST /api/media/replace   body: { from: number, to: number }
@@ -23,8 +25,8 @@ export async function POST(request: Request) {
 
   const user = req.user
   if (!user) return Response.json({ error: 'Unauthorized' }, { status: 401 })
-  const roles = Array.isArray(user.roles) ? user.roles : []
-  if (!roles.some((r) => r === 'admin' || r === 'editor')) {
+  // Разрушающая операция → admin|editor (как delete-доступ коллекции Media).
+  if (!hasAnyRole(user, ['admin', 'editor'])) {
     return Response.json({ error: 'Forbidden' }, { status: 403 })
   }
 
@@ -45,9 +47,8 @@ export async function POST(request: Request) {
   }
 
   // Target must exist before we repoint anything to it.
-  try {
-    await req.payload.findByID({ collection: 'media', id: toId, depth: 0, overrideAccess: true })
-  } catch {
+  const target = await findByIdOrNull(req.payload, 'media', toId)
+  if (!target) {
     return Response.json({ error: `Целевой медиафайл #${toId} не найден` }, { status: 400 })
   }
 

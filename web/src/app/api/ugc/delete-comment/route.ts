@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 
+import { findByIdOrNull } from '@/server/payload/findById'
 import { getPayloadClient, isOwnerOf, isStaffRequest, mutateRateOk } from '@/server/ugc/ugcOwner'
 import { readIntegerId, readJsonObject } from '@/utilities/requestBody'
 
@@ -18,10 +19,12 @@ export async function POST(req: Request) {
   if (!id) return NextResponse.json({ error: 'Не указан комментарий.' }, { status: 400 })
 
   const payload = await getPayloadClient()
-  let comment: { status?: string | null; ownerHash?: string | null; ownerVisitor?: number | null }
-  try {
-    comment = await payload.findByID({ collection: 'submission-comments', id, depth: 0, overrideAccess: true })
-  } catch {
+  const comment = await findByIdOrNull<{
+    status?: string | null
+    ownerHash?: string | null
+    ownerVisitor?: number | null
+  }>(payload, 'submission-comments', id)
+  if (!comment) {
     return NextResponse.json({ error: 'Комментарий не найден.' }, { status: 404 })
   }
 

@@ -8,6 +8,7 @@ import { getPayload } from 'payload'
 
 import { checkRateLimit } from '@/server/rate-limit/fixedWindow'
 import { getDownloadUrl, YandexDiskError } from '@/server/integrations/yandex-disk'
+import { findByIdOrNull } from '@/server/payload/findById'
 import { getRequestIpHash } from '@/utilities/getRequestIpHash'
 
 /**
@@ -50,6 +51,14 @@ const CACHE_CONTROL = 'public, max-age=2592000, immutable'
 type RouteParams = { params: Promise<{ id: string }> }
 
 type CachedFile = { fullPath: string; isLegacy: boolean }
+
+/** Поля Media, которые нужны прокси (сырые — без afterRead-rewrite Я.Диска). */
+type MediaDoc = {
+  filename?: string | null
+  mimeType?: string | null
+  yandexPath?: string | null
+  yandexResourceId?: string | null
+}
 
 async function findCached(filenameOnDisk: string): Promise<CachedFile | null> {
   const cachePath = path.join(CACHE_DIR, filenameOnDisk)
@@ -151,19 +160,13 @@ export async function GET(request: Request, { params }: RouteParams) {
 
   const payload = await getPayload({ config: configPromise })
 
-  let doc
-  try {
-    doc = await payload.findByID({
-      collection: 'media',
-      id,
-      depth: 0,
-      overrideAccess: true,
-      // Skip our own afterRead Yandex-url-rewrite so we get raw fields.
-      context: { skipYandexCheck: true },
-    })
-  } catch {
-    return Response.json({ error: 'Media not found' }, { status: 404 })
-  }
+  // Skip our own afterRead Yandex-url-rewrite so we get raw fields.
+  // `findByIdOrNull` отдаёт null только когда документа нет; сбой БД пробрасывается
+  // (раньше любой catch превращался в «Media not found» — обрыв хранилища выглядел
+  // как отсутствие файла).
+  const doc = await findByIdOrNull<MediaDoc>(payload, 'media', id, {
+    context: { skipYandexCheck: true },
+  })
   if (!doc || !doc.filename) {
     return Response.json({ error: 'Media not found' }, { status: 404 })
   }

@@ -159,7 +159,11 @@ const MediaGalleryTable: React.FC<{
 const modeButtonClassName = (active: boolean) =>
   `media-list-view__button ${active ? 'media-list-view__button--active' : ''}`
 
-export const MediaListView: React.FC<ListViewClientProps> = (props) => {
+// Экспортируется только по умолчанию: Payload подключает список по пути
+// `@/components/Admin/MediaListView`, а import-map берёт отсюда `default`
+// (см. `web/src/app/(payload)/admin/importMap.js`). Именованный экспорт был
+// второй копией того же компонента — им никто не пользовался.
+const MediaListView: React.FC<ListViewClientProps> = (props) => {
   const { Table } = props
   const [displayMode, setDisplayMode] = useState<DisplayMode>('table')
   const [gallerySize, setGallerySize] = useState<GallerySize>('medium')

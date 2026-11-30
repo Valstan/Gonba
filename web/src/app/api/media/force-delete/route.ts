@@ -1,6 +1,8 @@
 import configPromise from '@payload-config'
 import { createPayloadRequest } from 'payload'
 
+import { hasAnyRole } from '@/server/auth/roles'
+
 /**
  * POST /api/media/force-delete   body: { id: number }
  *
@@ -18,8 +20,8 @@ export async function POST(request: Request) {
 
   const user = req.user
   if (!user) return Response.json({ error: 'Unauthorized' }, { status: 401 })
-  const roles = Array.isArray(user.roles) ? user.roles : []
-  if (!roles.some((r) => r === 'admin' || r === 'editor')) {
+  // Разрушающая операция → admin|editor (как delete-доступ коллекции Media).
+  if (!hasAnyRole(user, ['admin', 'editor'])) {
     return Response.json({ error: 'Forbidden' }, { status: 403 })
   }
 

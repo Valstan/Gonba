@@ -153,7 +153,10 @@ export const EditableProjectsGrid: React.FC<Props> = ({
       if (!cancelled) setIsAdmin(isAdminUser(u))
     })
     return () => {
-      cancelled = false
+      // Именно `true`: при `false` guard `if (!cancelled)` не защищал ничего, и
+      // setIsAdmin прилетал после размонтирования компонента. В остальных местах
+      // проекта (ChatBoard, Analytics, AdminBar, LoginControl) здесь стоит `true`.
+      cancelled = true
     }
   }, [])
 

@@ -1,6 +1,7 @@
 import { getPayload } from 'payload'
 import configPromise from '@payload-config'
 import { syncVkSource, syncAllVkSources } from '@/server/integrations/vk-auto-sync'
+import { hasAnyRole } from '@/server/auth/roles'
 
 export async function POST(request: Request) {
   const secret = process.env.CRON_SECRET
@@ -13,8 +14,7 @@ export async function POST(request: Request) {
   if (!hasValidSecret) {
     const payload = await getPayload({ config: configPromise })
     const { user } = await payload.auth({ headers: request.headers })
-    const roles = user && Array.isArray(user.roles) ? (user.roles as string[]) : []
-    const isStaff = roles.some((r) => r === 'admin' || r === 'editor' || r === 'manager')
+    const isStaff = hasAnyRole(user, ['admin', 'editor', 'manager'])
     if (!isStaff) {
       return Response.json(
         { error: 'Unauthorized. Provide Bearer CRON_SECRET or a staff account.' },

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 
 import { extractClientIp } from '@/utilities/clientIp'
+import { hasAnyRole } from '@/server/auth/roles'
 
 // Общие константы и утилиты «Народной ленты» (UGC фото/видео). Портировано из Sabantuy
 // (docs/plans/sabantuy-borrowings.md, этап 1); фазы фестиваля убраны — GONBA без сезона.
@@ -54,9 +55,7 @@ export function clientIp(headers: Headers): string {
 export const CONTENT_STAFF_ROLES = ['admin', 'editor'] as const
 
 export function isContentStaff(user: unknown): boolean {
-  const roles = (user as { roles?: unknown } | null)?.roles
-  if (!Array.isArray(roles)) return false
-  return roles.some((role) => (CONTENT_STAFF_ROLES as readonly string[]).includes(String(role)))
+  return hasAnyRole(user, CONTENT_STAFF_ROLES)
 }
 
 /**

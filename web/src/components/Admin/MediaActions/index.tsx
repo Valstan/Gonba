@@ -35,7 +35,11 @@ type Usage = {
 const describe = (u: Usage['usages'][number]) =>
   u.isGlobal ? u.label : `${u.label} «${u.title ?? `#${u.docId}`}»`
 
-export const MediaActions: React.FC = () => {
+// Экспортируется только по умолчанию: Payload подключает виджет по пути
+// `@/components/Admin/MediaActions`, а import-map берёт отсюда `default`
+// (см. `web/src/app/(payload)/admin/importMap.js`). Именованный экспорт был
+// второй копией того же компонента — им никто не пользовался.
+const MediaActions: React.FC = () => {
   const { id } = useDocumentInfo()
   const mediaId = typeof id === 'number' ? id : typeof id === 'string' ? Number(id) : NaN
   const hasId = Number.isInteger(mediaId) && mediaId > 0
