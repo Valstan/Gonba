@@ -1,46 +1,37 @@
-import type { CollectionAfterChangeHook, CollectionAfterDeleteHook } from 'payload'
-
 import type { Project } from '../../../payload-types'
-import { safeRevalidatePath } from '@/utilities/safeRevalidate'
 
-// Пути проекта, которые надо обновить при сохранении. Деталь-страница
-// (/projects/{slug}) рендерится динамически (draftMode в queryProjectBySlug),
-// поэтому для неё revalidate — почти no-op; ключевой адресат — /gallery, она
-// force-static + revalidate=600 и без явного revalidate не обновится до 10 мин.
+import {
+  makeCollectionAfterChangeHook,
+  makeCollectionAfterDeleteHook,
+  type CollectionRevalidateSpec,
+} from '@/utilities/revalidateHooks'
+
+// Путь проекта и его галереи. Эта страница — force-static + revalidate=600
+// (см. ниже), поэтому для неё revalidate — почти no-op; ключевой адресат —
+// /gallery, она force-static + revalidate=600 и без явного revalidate не обновится
+// до 10 мин.
 const projectPaths = (slug?: string | null): string[] => {
   if (!slug) return []
   const base = `/projects/${slug}`
   return [base, `${base}/gallery`]
 }
 
-export const revalidateProject: CollectionAfterChangeHook<Project> = ({
-  doc,
-  previousDoc,
-  req: { payload, context },
-}) => {
-  if (!context.disableRevalidate) {
-    if (doc._status === 'published') {
-      for (const path of projectPaths(doc.slug)) {
-        payload.logger.info(`Revalidating project at path: ${path}`)
-        safeRevalidatePath(path)
-      }
-    }
-
-    // Если slug менялся — обновляем и старые пути, чтобы не залипал кэш.
-    if (previousDoc?.slug && previousDoc.slug !== doc.slug) {
-      for (const path of projectPaths(previousDoc.slug)) {
-        safeRevalidatePath(path)
-      }
-    }
-  }
-  return doc
+/**
+ * Ревалидация проектов — общее ядро в `utilities/revalidateHooks.ts`.
+ *
+ * **Правило здесь намеренно другое, чем у Posts/Pages:** старый путь сбрасывается
+ * при **смене slug**, а не при снятии с публикации. Расхождение было неявным
+ * (читалось как «у проекта просто другой случай») — теперь оно видно в `oldPaths`.
+ * Поведение сохранено один в один.
+ */
+const spec: CollectionRevalidateSpec<Project> = {
+  label: 'project',
+  paths: projectPaths,
+  oldPaths: ({ doc, previousDoc }) =>
+    previousDoc?.slug && previousDoc.slug !== doc.slug ? projectPaths(previousDoc.slug) : null,
+  // В оригинале старый путь проекта сбрасывался молча (без записи в лог) — сохраняем.
+  logOldPaths: false,
 }
 
-export const revalidateProjectDelete: CollectionAfterDeleteHook<Project> = ({ doc, req: { context } }) => {
-  if (!context.disableRevalidate) {
-    for (const path of projectPaths(doc?.slug)) {
-      safeRevalidatePath(path)
-    }
-  }
-  return doc
-}
+export const revalidateProject = makeCollectionAfterChangeHook<Project>(spec)
+export const revalidateProjectDelete = makeCollectionAfterDeleteHook<Project>(spec)

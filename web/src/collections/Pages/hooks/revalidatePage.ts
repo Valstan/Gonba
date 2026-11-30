@@ -1,42 +1,30 @@
-import type { CollectionAfterChangeHook, CollectionAfterDeleteHook } from 'payload'
-
 import type { Page } from '../../../payload-types'
-import { safeRevalidatePath, safeRevalidateTag } from '@/utilities/safeRevalidate'
 
-export const revalidatePage: CollectionAfterChangeHook<Page> = ({
-  doc,
-  previousDoc,
-  req: { payload, context },
-}) => {
-  if (!context.disableRevalidate) {
-    if (doc._status === 'published') {
-      const path = doc.slug === 'home' ? '/' : `/${doc.slug}`
+import {
+  makeCollectionAfterChangeHook,
+  makeCollectionAfterDeleteHook,
+  type CollectionRevalidateSpec,
+} from '@/utilities/revalidateHooks'
 
-      payload.logger.info(`Revalidating page at path: ${path}`)
+/** Путь страницы. Домашняя страница живёт по `/`, остальные — по `/<slug>`. */
+const pagePaths = (slug: string | null | undefined) => [slug === 'home' ? '/' : `/${slug}`]
 
-      safeRevalidatePath(path)
-      safeRevalidateTag('pages-sitemap')
-    }
-
-    // If the page was previously published, we need to revalidate the old path
-    if (previousDoc?._status === 'published' && doc._status !== 'published') {
-      const oldPath = previousDoc.slug === 'home' ? '/' : `/${previousDoc.slug}`
-
-      payload.logger.info(`Revalidating old page at path: ${oldPath}`)
-
-      safeRevalidatePath(oldPath)
-      safeRevalidateTag('pages-sitemap')
-    }
-  }
-  return doc
+/**
+ * Ревалидация страниц — общее ядро в `utilities/revalidateHooks.ts`.
+ *
+ * Правило прежнее: опубликованная страница → сброс её пути и тега sitemap;
+ * страница перестала быть опубликованной → сброс старого пути.
+ */
+const spec: CollectionRevalidateSpec<Page> = {
+  label: 'page',
+  paths: pagePaths,
+  sitemapTag: 'pages-sitemap',
+  oldPaths: ({ doc, previousDoc }) =>
+    previousDoc?._status === 'published' && doc._status !== 'published'
+      ? pagePaths(previousDoc.slug)
+      : null,
+  logOldPaths: true,
 }
 
-export const revalidateDelete: CollectionAfterDeleteHook<Page> = ({ doc, req: { context } }) => {
-  if (!context.disableRevalidate) {
-    const path = doc?.slug === 'home' ? '/' : `/${doc?.slug}`
-    safeRevalidatePath(path)
-    safeRevalidateTag('pages-sitemap')
-  }
-
-  return doc
-}
+export const revalidatePage = makeCollectionAfterChangeHook<Page>(spec)
+export const revalidateDelete = makeCollectionAfterDeleteHook<Page>(spec)

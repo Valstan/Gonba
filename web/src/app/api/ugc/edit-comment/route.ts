@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server'
 import { containsProfanity } from '@/server/ugc/profanity'
 import { clampText } from '@/server/ugc/ugc'
 import { getPayloadClient, isOwnerOf, isStaffRequest, mutateRateOk } from '@/server/ugc/ugcOwner'
+import { readIntegerId, readJsonObject } from '@/utilities/requestBody'
 
 // Редактировать «свой» комментарий (автор по токену) ИЛИ любой (персонал). Новый текст
 // проходит тот же санитайз + стоп-фильтр мата, что и при создании. Статус не меняем.
@@ -16,15 +17,9 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Слишком много запросов. Попробуйте позже.' }, { status: 429 })
   }
 
-  let id: number | null = null
-  let rawBody: unknown
-  try {
-    const json = (await req.json()) as { id?: unknown; body?: unknown }
-    if (typeof json.id === 'number' && Number.isInteger(json.id)) id = json.id
-    rawBody = json.body
-  } catch {
-    /* ignore */
-  }
+  const json = await readJsonObject(req)
+  const id = readIntegerId(json?.id)
+  const rawBody = json?.body
   if (!id) return NextResponse.json({ error: 'Не указан комментарий.' }, { status: 400 })
 
   const body = clampText(rawBody, MAX_BODY)

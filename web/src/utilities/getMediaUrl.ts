@@ -22,5 +22,9 @@ export const getMediaUrl = (url: string | null | undefined, cacheTag?: string | 
 
   // Otherwise prepend client-side URL
   const baseUrl = getClientSideURL()
-  return cacheTag ? `${baseUrl}${url}?v=${cacheTag}` : `${baseUrl}${url}`
+  // Разделитель — тот же, что и у абсолютного URL: если в относительном уже есть
+  // query, `?v=` склеился бы с последним параметром (`/p?x=1?v=tag` — значение
+  // `x` становилось «1?v=tag», и cache-bust не работал).
+  const separator = url.includes('?') ? '&' : '?'
+  return cacheTag ? `${baseUrl}${url}${separator}v=${cacheTag}` : `${baseUrl}${url}`
 }

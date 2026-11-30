@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 
-import { rateLimit } from '@/server/ugc/rateLimit'
+import { rateLimit } from '@/server/rate-limit/fixedWindow'
 import {
   buildObjectKey,
   isAllowedMime,

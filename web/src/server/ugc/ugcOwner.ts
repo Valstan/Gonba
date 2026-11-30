@@ -1,7 +1,7 @@
 import config from '@payload-config'
 import { getPayload, type Payload } from 'payload'
 
-import { rateLimit } from './rateLimit'
+import { rateLimit } from '@/server/rate-limit/fixedWindow'
 import { clientIp, ownerHashFromHeaders } from './ugc'
 import { visitorFromHeaders } from './visitorSession'
 

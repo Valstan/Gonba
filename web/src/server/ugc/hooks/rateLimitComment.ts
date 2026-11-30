@@ -2,8 +2,8 @@ import type { CollectionBeforeValidateHook } from 'payload'
 
 import { APIError } from 'payload'
 
+import { rateLimit } from '@/server/rate-limit/fixedWindow'
 import { containsProfanity } from '../profanity'
-import { rateLimit } from '../rateLimit'
 import { clampText, clientIp, isContentStaff, relId, UGC_MAX_AUTHOR } from '../ugc'
 import { assertVisibleTarget } from './ugcHelpers'
 

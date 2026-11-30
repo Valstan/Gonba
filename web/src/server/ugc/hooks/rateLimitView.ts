@@ -2,7 +2,7 @@ import type { CollectionBeforeValidateHook, Where } from 'payload'
 
 import { APIError } from 'payload'
 
-import { rateLimit } from '../rateLimit'
+import { rateLimit } from '@/server/rate-limit/fixedWindow'
 import { clientIp, hashIp, isContentStaff, ownerHashFromHeaders, relId } from '../ugc'
 import { assertVisibleTarget } from './ugcHelpers'
 

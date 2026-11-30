@@ -3,6 +3,7 @@ import type { Where } from 'payload'
 import { NextResponse } from 'next/server'
 
 import { getPayloadClient, mutateRateOk, requestOwnerHash, requestVisitorId } from '@/server/ugc/ugcOwner'
+import { readIntegerId, readJsonObject } from '@/utilities/requestBody'
 
 // Отменить «свой» лайк: ищем реакцию по (submission, ownerHash текущего браузера) и
 // удаляем → afterDelete-хук пересчитывает likeCount на публикации. Только владелец
@@ -19,15 +20,8 @@ export async function POST(req: Request) {
   const visitorId = requestVisitorId(req.headers)
   if (!owner && !visitorId) return NextResponse.json({ error: 'Нет токена владельца.' }, { status: 400 })
 
-  let submissionId: number | null = null
-  try {
-    const body = (await req.json()) as { submissionId?: unknown }
-    if (typeof body.submissionId === 'number' && Number.isInteger(body.submissionId)) {
-      submissionId = body.submissionId
-    }
-  } catch {
-    /* ignore */
-  }
+  const body = await readJsonObject(req)
+  const submissionId = readIntegerId(body?.submissionId)
   if (!submissionId) return NextResponse.json({ error: 'Не указана публикация.' }, { status: 400 })
 
   // Реакция «своя», если совпал браузерный токен (ownerHash) ИЛИ VK-аккаунт (ownerVisitor).

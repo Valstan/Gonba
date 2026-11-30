@@ -39,7 +39,7 @@ web/
 │   ├── Header/, Footer/      — компоненты глобалов
 │   ├── components/           — переиспользуемые UI и доменные компоненты
 │   ├── server/integrations/  — интеграции (yandex-disk, vk-auto-sync, vk-import)
-│   ├── server/rate-limit/    — in-memory rate limit
+│   ├── server/rate-limit/    — единый in-memory rate limit (fixed window)
 │   ├── hooks/, access/, fields/, blocks/ — типичные Payload-куски
 │   ├── payload.config.ts     — главный конфиг Payload
 │   └── payload-types.ts      — auto-generated (gitignored)
@@ -72,7 +72,8 @@ CLAUDE.md / GEMINI.md / QWEN.md — тонкие адаптеры к AGENTS.md
 | **Данные** | PostgreSQL 17 + Drizzle | хранение; `versioned`-документы (Pages/Posts/Projects) читаются из таблицы версий | только через Payload (сырой SQL минует хуки и ломает публикацию) |
 | **Интеграции** | `web/src/server/integrations/` | Я.Диск (медиа-хранилище), VK (автоимпорт постов), DeepSeek (классификация), SARAFAN-gateway | вызываются хуками и таймером, не из фронта |
 | **Медиа** | `web/src/server/integrations/yandex-disk.ts`, `web/src/app/api/media/` | Я.Диск — первичное хранилище, локалка — TTL-кэш (30 дней) | proxy endpoint `/api/media/file/[id]` → Я.Диск; очистка — `gonba-media-cache.timer` |
-| **UGC** | `web/src/server/ugc/` | комментарии, реакции, жалобы, просмотры, антипрофан, rate-limit | дёргается хуками коллекций `Submissions*` и `ContentReports` |
+| **Предохранители (rate-limit)** | `web/src/server/rate-limit/fixedWindow.ts` | единый in-memory fixed-window счётчик запросов; две формы ответа под прежние вызовы (`rateLimit`, `checkRateLimit`) | зовут UGC-хуки, `/api/ugc/*`, `/api/bookings`, медиа-прокси, чат; **без `server-only`** — его тянет `payload.config.ts` |
+| **UGC** | `web/src/server/ugc/` | комментарии, реакции, жалобы, просмотры, антипрофан | дёргается хуками коллекций `Submissions*` и `ContentReports`; лимиты берёт из `server/rate-limit/` |
 | **SEO и поиск** | `web/src/seo/`, `web/src/search/` | метаданные, JSON-LD, синонимы, переиндексация | `search:beforeSync` → FTS-индекс; `npm run search:reindex` |
 | **Секреты** | `web/src/server/secrets/` | bootstrap из комнаты КАРМАНА, allowlist runtime-секретов | вызывается из `web/src/instrumentation.ts` до старта рантайма |
 | **API** | `web/src/app/api/` | REST: `health`, `media`, `projects`, `ugc`, `bookings`, `analytics-*`, `vk-auto-sync` | вызывается фронтом и внешними таймерами |

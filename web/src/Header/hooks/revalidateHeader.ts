@@ -1,13 +1,7 @@
-import type { GlobalAfterChangeHook } from 'payload'
+import { makeGlobalRevalidateHook } from '@/utilities/revalidateHooks'
 
-import { safeRevalidateTag } from '@/utilities/safeRevalidate'
-
-export const revalidateHeader: GlobalAfterChangeHook = ({ doc, req: { payload, context } }) => {
-  if (!context.disableRevalidate) {
-    payload.logger.info(`Revalidating header`)
-
-    safeRevalidateTag('global_header')
-  }
-
-  return doc
-}
+/**
+ * Ревалидация кэша глобала «Шапка» — общее ядро в `utilities/revalidateHooks.ts`.
+ * Поведение прежнее: при `context.disableRevalidate` не сбрасываем ничего.
+ */
+export const revalidateHeader = makeGlobalRevalidateHook('global_header', 'header')

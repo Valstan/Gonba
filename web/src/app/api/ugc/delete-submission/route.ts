@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server'
 import { deleteObject } from '@/server/ugc/s3'
 import { isKeyReferencedByAnotherSubmission, selectDeletableKeys } from '@/server/ugc/referencedKeys'
 import { getPayloadClient, isOwnerOf, isStaffRequest, mutateRateOk } from '@/server/ugc/ugcOwner'
+import { readIntegerId, readJsonObject } from '@/utilities/requestBody'
 
 // Удалить «свою» публикацию (автор по токену) ИЛИ любую (персонал). Мягкое удаление:
 // status='removed' (исчезает из ленты, строка остаётся для аудита) + удаление файлов из
@@ -17,13 +18,8 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Слишком много запросов. Попробуйте позже.' }, { status: 429 })
   }
 
-  let id: number | null = null
-  try {
-    const body = (await req.json()) as { id?: unknown }
-    if (typeof body.id === 'number' && Number.isInteger(body.id)) id = body.id
-  } catch {
-    /* ignore */
-  }
+  const body = await readJsonObject(req)
+  const id = readIntegerId(body?.id)
   if (!id) return NextResponse.json({ error: 'Не указана публикация.' }, { status: 400 })
 
   const payload = await getPayloadClient()

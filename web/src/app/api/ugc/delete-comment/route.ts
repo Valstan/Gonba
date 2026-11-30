@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 
 import { getPayloadClient, isOwnerOf, isStaffRequest, mutateRateOk } from '@/server/ugc/ugcOwner'
+import { readIntegerId, readJsonObject } from '@/utilities/requestBody'
 
 // Удалить «свой» комментарий (автор по токену) ИЛИ любой (персонал). Мягкое удаление:
 // status='removed' → afterChange-хук пересчитывает commentCount (видимые) на публикации.
@@ -12,13 +13,8 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Слишком много запросов. Попробуйте позже.' }, { status: 429 })
   }
 
-  let id: number | null = null
-  try {
-    const body = (await req.json()) as { id?: unknown }
-    if (typeof body.id === 'number' && Number.isInteger(body.id)) id = body.id
-  } catch {
-    /* ignore */
-  }
+  const body = await readJsonObject(req)
+  const id = readIntegerId(body?.id)
   if (!id) return NextResponse.json({ error: 'Не указан комментарий.' }, { status: 400 })
 
   const payload = await getPayloadClient()

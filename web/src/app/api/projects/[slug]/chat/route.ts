@@ -2,7 +2,7 @@ import configPromise from '@payload-config'
 import { getPayload } from 'payload'
 
 import { getRequestIpHash } from '@/utilities/getRequestIpHash'
-import { checkRateLimit } from '@/server/rate-limit/inMemory'
+import { checkRateLimit } from '@/server/rate-limit/fixedWindow'
 import { queryProjectBySlug } from '@/app/(frontend)/projects/queries'
 
 const RATE_LIMIT_COUNT = 10
