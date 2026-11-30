@@ -3,21 +3,9 @@ import type { CollectionSlug } from 'payload'
 import { getPayload } from 'payload'
 
 import { requireAdmin } from '@/server/auth/requireAdmin'
+import { normalizeApiPath } from '@/server/integrations/yandex-disk'
 import { getServerSideURL } from '@/utilities/getURL'
-
-const normalizeApiPath = (value: string) => {
-  let path = value.trim()
-  if (path.startsWith('/disk:') || path.startsWith('/app:') || path.startsWith('/urn:')) {
-    path = path.slice(1)
-  }
-  if (path.startsWith('disk:')) {
-    return path.replace(/^disk:/, '')
-  }
-  if (path.startsWith('app:')) {
-    return path.replace(/^app:/, '')
-  }
-  return path
-}
+import { readJsonObject } from '@/utilities/requestBody'
 
 type UsageEntry = {
   collection: string
@@ -89,8 +77,15 @@ export async function POST(request: Request) {
     return Response.json({ error: auth.message }, { status: auth.status })
   }
 
-  const body = (await request.json()) as { paths?: string[] }
-  const paths = (body.paths || []).map((path) => normalizeApiPath(path)).filter(Boolean)
+  // Битое тело — «край», а не сбой: 400, не 500 (общий `readJsonObject`).
+  const raw = await readJsonObject(request)
+  if (!raw) {
+    return Response.json({ error: 'Некорректное тело запроса' }, { status: 400 })
+  }
+  const rawPaths = Array.isArray(raw.paths) ? raw.paths : []
+  const paths = rawPaths
+    .map((path) => normalizeApiPath(typeof path === 'string' ? path : ''))
+    .filter(Boolean)
   if (paths.length === 0) {
     return Response.json({ usages: [] })
   }

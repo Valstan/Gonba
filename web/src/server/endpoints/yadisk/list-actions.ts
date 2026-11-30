@@ -10,10 +10,12 @@ import {
   getYandexErrorFromResponse,
   listYandexDisk,
   moveYandexResource,
+  normalizeApiPath,
   resolveDiskPath,
   YandexDiskError,
 } from '@/server/integrations/yandex-disk'
 import { requireAdmin } from '@/server/auth/requireAdmin'
+import { readJsonObject } from '@/utilities/requestBody'
 
 const sanitizeName = (name: string) => name.replaceAll('/', '').trim()
 
@@ -29,24 +31,6 @@ const splitName = (name: string) => {
   const idx = name.lastIndexOf('.')
   if (idx <= 0) return { base: name, ext: '' }
   return { base: name.slice(0, idx), ext: name.slice(idx) }
-}
-
-const normalizeApiPath = (value: string) => {
-  let targetPath = value.trim()
-  if (
-    targetPath.startsWith('/disk:') ||
-    targetPath.startsWith('/app:') ||
-    targetPath.startsWith('/urn:')
-  ) {
-    targetPath = targetPath.slice(1)
-  }
-  if (targetPath.startsWith('disk:')) {
-    return targetPath.replace(/^disk:/, '')
-  }
-  if (targetPath.startsWith('app:')) {
-    return targetPath.replace(/^app:/, '')
-  }
-  return targetPath
 }
 
 const updateMediaPathsForMove = async (from: string, to: string, isDir: boolean) => {
@@ -141,8 +125,16 @@ export async function handleYadiskPost(request: Request) {
     return Response.json({ error: auth.message }, { status: auth.status })
   }
 
-  const body = (await request.json()) as Record<string, string | boolean | number>
-  const action = body.action
+  // Разбор тела — через общий `readJsonObject`: битое тело это «край», а не сбой,
+  // и он обязан давать 400, а не 500. Раньше разбор стоял ВНЕ try/catch, и
+  // оборванный запрос ронял маршрут в 500 — ровно то, что в #365 починили на
+  // `/api/bookings` и на `/api/ugc/*` (см. `utilities/requestBody.ts`).
+  const raw = await readJsonObject(request)
+  if (!raw) {
+    return Response.json({ error: 'Некорректное тело запроса' }, { status: 400 })
+  }
+  const body = raw as Record<string, string | boolean | number>
+  const action = typeof body.action === 'string' ? body.action : ''
 
   try {
     switch (action) {

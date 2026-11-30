@@ -3,26 +3,10 @@ import {
   ensureYandexPath,
   getUploadUrl,
   getYandexErrorFromResponse,
+  normalizeApiPath,
   YandexDiskError,
 } from '@/server/integrations/yandex-disk'
-
-const normalizeApiPath = (value: string) => {
-  let targetPath = value.trim()
-  if (
-    targetPath.startsWith('/disk:') ||
-    targetPath.startsWith('/app:') ||
-    targetPath.startsWith('/urn:')
-  ) {
-    targetPath = targetPath.slice(1)
-  }
-  if (targetPath.startsWith('disk:')) {
-    return targetPath.replace(/^disk:/, '')
-  }
-  if (targetPath.startsWith('app:')) {
-    return targetPath.replace(/^app:/, '')
-  }
-  return targetPath
-}
+import { readJsonObject } from '@/utilities/requestBody'
 
 const parseOverwrite = (raw: unknown) => {
   if (raw === false || raw === 0) return false
@@ -39,10 +23,14 @@ export async function handleYadiskUploadPost(request: Request) {
     return Response.json({ error: auth.message }, { status: auth.status })
   }
 
-  const body = (await request.json()) as Record<string, string | boolean | number>
-  const targetPath = typeof body.path === 'string' ? normalizeApiPath(body.path) : ''
-  const filename = typeof body.filename === 'string' ? body.filename : ''
-  const overwrite = parseOverwrite(body.overwrite)
+  // Разбор тела — через общий `readJsonObject` (битое тело = 400, не 500).
+  const raw = await readJsonObject(request)
+  if (!raw) {
+    return Response.json({ error: 'Некорректное тело запроса' }, { status: 400 })
+  }
+  const targetPath = typeof raw.path === 'string' ? normalizeApiPath(raw.path) : ''
+  const filename = typeof raw.filename === 'string' ? raw.filename : ''
+  const overwrite = parseOverwrite(raw.overwrite)
 
   if (!targetPath || !filename) {
     return Response.json({ error: 'Требуются путь и имя файла' }, { status: 400 })

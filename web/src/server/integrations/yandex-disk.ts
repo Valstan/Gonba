@@ -1,7 +1,9 @@
 import { createReadStream } from 'fs'
 import path from 'path'
 
-const API_BASE = 'https://cloud-api.yandex.net/v1/disk'
+/** Базовый адрес API Яндекс.Диска. Живёт здесь, а не в каждом клиенте отдельно. */
+export const YANDEX_DISK_API_BASE = 'https://cloud-api.yandex.net/v1/disk'
+const API_BASE = YANDEX_DISK_API_BASE
 const DEFAULT_TIMEOUT_MS = Number(process.env.YANDEX_DISK_TIMEOUT_MS || 15000)
 const DEFAULT_RETRIES = Number(process.env.YANDEX_DISK_RETRIES || 2)
 const DEFAULT_BACKOFF_MS = Number(process.env.YANDEX_DISK_BACKOFF_MS || 400)
@@ -36,16 +38,67 @@ const shouldRetryStatus = (status: number) => {
   return status === 408 || status === 429 || status === 500 || status === 502 || status === 503 || status === 504
 }
 
-const withRetry = async (url: string, init: RequestInit, operation: string) => {
+/**
+ * Фабрика тела запроса.
+ *
+ * Нужна там, где тело **нельзя переиграть**: файловый поток, который уже отдан
+ * в сокет, второй раз в `fetch` не принимается. Фабрика вызывается на каждой
+ * попытке и обязана вернуть СВЕЖЕЕ тело.
+ */
+type BodyFactory = () => BodyInit
+
+/**
+ * Закрывает поток, если тело оказалось читаемым потоком Node.
+ *
+ * Поток, который не дочитали (обрыв сети, отказ по таймауту), остаётся
+ * открытым: файловый дескриптор висит до сборки мусора. И он же непригоден
+ * для повтора — поэтому закрыть надо ДО следующей попытки.
+ */
+const destroyBody = (body: unknown) => {
+  if (body && typeof (body as { destroy?: unknown }).destroy === 'function') {
+    try {
+      ;(body as { destroy: () => void }).destroy()
+    } catch {
+      // Закрытие уже уничтоженного потока — не ошибка.
+    }
+  }
+}
+
+/**
+ * Запрос к Яндекс.Диску с таймаутом и повтором.
+ *
+ * **Тело, которое нельзя переиграть, передаётся фабрикой, а не готовым
+ * значением.** Раньше тело (файловый поток) клалось в `init` один раз, и на
+ * второй попытке `fetch` получал УЖЕ ПРОЧИТАННЫЙ поток и бросал
+ * «Response body object should not be disturbed or locked» — то есть:
+ *
+ *  - повтор фактически НЕ происходил (запрос до сервера не доходил);
+ *  - настоящая причина сбоя (обрыв сети) терялась — в лог уходила ошибка
+ *    про «disturbed body»;
+ *  - поток оставался незакрытым (висящий файловый дескриптор).
+ *
+ * Замер 01.12 (реальный `fetch` + локальный сервер, файл 4096 Б): было —
+ * 1 запрос до сервера, попытки 2 и 3 падали на «disturbed body»; стало —
+ * 2 запроса, второй ушёл с полными 4096 Б, ответ 200.
+ */
+const withRetry = async (
+  url: string,
+  init: RequestInit,
+  operation: string,
+  createBody?: BodyFactory,
+) => {
   let lastError: unknown = null
 
   for (let attempt = 0; attempt <= DEFAULT_RETRIES; attempt += 1) {
     const controller = new AbortController()
     const timeout = setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS)
+    // Тело-файл нельзя переиграть → на каждой попытке берём СВЕЖЕЕ.
+    const body = createBody ? createBody() : init.body
 
     try {
       const res = await fetch(url, {
         ...init,
+        body,
         signal: controller.signal,
       })
       clearTimeout(timeout)
@@ -54,11 +107,15 @@ const withRetry = async (url: string, init: RequestInit, operation: string) => {
         return res
       }
 
+      // Ответ без повтора: поток уже отправлен, но закрыть его не помешает.
+      destroyBody(body)
+
       if (!shouldRetryStatus(res.status) || attempt === DEFAULT_RETRIES) {
         return res
       }
     } catch (error) {
       clearTimeout(timeout)
+      destroyBody(body)
       lastError = error
       if (attempt === DEFAULT_RETRIES) {
         break
@@ -69,8 +126,14 @@ const withRetry = async (url: string, init: RequestInit, operation: string) => {
     await sleep(backoff)
   }
 
+  // Причину — в само сообщение, а не только в `body`. Раньше она жила только в
+  // `body`, а вызывающий писал в лог и в `yandexError` именно `message`
+  // («Yandex Disk upload: request failed») — то есть настоящая причина
+  // («fetch failed», «ENOTFOUND», «диск недоступен») до оператора не доходила
+  // вовсе. Ровно тот класс, что канон называет «исключение, которое глотает
+  // ошибку молча».
   const message = lastError instanceof Error ? lastError.message : String(lastError ?? 'Unknown error')
-  throw new YandexDiskError(`${operation}: request failed`, 0, message)
+  throw new YandexDiskError(`${operation}: request failed — ${message}`, 0, message)
 }
 
 const getHeaders = () => {
@@ -83,6 +146,38 @@ const getHeaders = () => {
     Authorization: `OAuth ${token}`,
   }
 }
+
+/**
+ * Единая точка HTTP к Яндекс.Диску: авторизация + таймаут + повтор.
+ *
+ * Раньше галерея (`yandex-disk-gallery.ts`) ходила в Диск **в обход** этого
+ * места: свой `API_BASE`, свой `getToken()` и сырой `fetch` — без таймаута и
+ * без повтора. Итог: зависшее соединение с Диском висело бесконечно (SSR
+ * ждал), а разовый сетевой сбой ронял галерею там, где остальные вызовы
+ * Диска спокойно переживали его повтором.
+ *
+ * Текст ошибки про отсутствующий токен остаётся прежним
+ * ('YANDEX_DISK_TOKEN is not configured'), чтобы вызывающие, которые показывают
+ * `err.message`, отдавали ровно то же сообщение.
+ */
+export const yandexFetch = async (
+  url: string,
+  init: RequestInit,
+  operation: string,
+  createBody?: BodyFactory,
+): Promise<Response> =>
+  withRetry(
+    url,
+    {
+      ...init,
+      headers: {
+        ...getHeaders(),
+        ...(init.headers as Record<string, string> | undefined),
+      },
+    },
+    operation,
+    createBody,
+  )
 
 const getBasePath = () => {
   const base = process.env.YANDEX_DISK_BASE_PATH || '/'
@@ -104,6 +199,41 @@ export const resolveDiskPath = (path = '/') => {
   if (suffix === base || suffix.startsWith(`${base}/`)) return suffix
 
   return `${base}${suffix}`
+}
+
+/**
+ * Нормализация пути Яндекс.Диска из внешнего ввода: снимает префиксы
+ * `disk:`/`app:`/`urn:` (и ведущий слеш перед ними), чтобы дальше работать с
+ * обычным путём.
+ *
+ * **Одна реализация на весь проект.** Копии этой функции жили в шести файлах:
+ * `server/endpoints/yadisk/list-actions.ts`, `server/endpoints/yadisk/upload.ts`,
+ * `app/yadisk-api/{usage,preview,download}/route.ts` и
+ * `app/api/home-carousel/disk-images/route.ts`. Правило «как выглядит путь
+ * Диска» должно меняться в одном месте — иначе копии разъезжаются, и маршрут
+ * начинает искать файл по другому адресу, чем соседний (ровно тот класс, что
+ * закрыт консолидацией проверки роли и загрузки документа по id).
+ *
+ * Не-строка (например, число в `paths[]` от клиента) даёт пустую строку, а не
+ * исключение: раньше такое значение роняло маршрут в 500.
+ */
+export const normalizeApiPath = (value: string): string => {
+  const raw = typeof value === 'string' ? value : ''
+  let targetPath = raw.trim()
+  if (
+    targetPath.startsWith('/disk:') ||
+    targetPath.startsWith('/app:') ||
+    targetPath.startsWith('/urn:')
+  ) {
+    targetPath = targetPath.slice(1)
+  }
+  if (targetPath.startsWith('disk:')) {
+    return targetPath.replace(/^disk:/, '')
+  }
+  if (targetPath.startsWith('app:')) {
+    return targetPath.replace(/^app:/, '')
+  }
+  return targetPath
 }
 
 export const listYandexDisk = async (path = '/') => {
@@ -547,15 +677,17 @@ export const uploadLocalFileToYandex = async (sourcePath: string, targetPath: st
     throw new Error('Yandex Disk upload URL is missing')
   }
 
-  const stream = createReadStream(sourcePath)
   const res = await withRetry(
     upload.href,
     {
       method: 'PUT',
-      body: stream as unknown as BodyInit,
       duplex: 'half',
     } as RequestInit & { duplex: 'half' },
     'Yandex Disk upload',
+    // Файловый поток переиграть нельзя → на каждой попытке открываем новый.
+    // Иначе повтор ушёл бы с уже прочитанным телом (fetch бросает «body should
+    // not be disturbed or locked»), и настоящего повтора не было бы вовсе.
+    () => createReadStream(sourcePath) as unknown as BodyInit,
   )
 
   if (!res.ok) {

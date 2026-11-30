@@ -2,6 +2,8 @@ import configPromise from '@payload-config'
 import { getPayload } from 'payload'
 import type { User } from '@/payload-types'
 
+import { readJsonObject } from '@/utilities/requestBody'
+
 const isE2EEnabled = () => process.env.ENABLE_E2E_HELPERS === 'true'
 
 const isAuthorized = (request: Request) => {
@@ -29,7 +31,12 @@ export async function POST(request: Request) {
   }
 
   const payload = await getPayload({ config: configPromise })
-  const body = (await request.json()) as SeedBody
+  // Битое тело — «край», а не сбой: 400, не 500 (общий `readJsonObject`).
+  const raw = await readJsonObject(request)
+  if (!raw) {
+    return Response.json({ error: 'Invalid JSON' }, { status: 400 })
+  }
+  const body = raw as SeedBody
   const email = (body.email || '').trim()
   const password = body.password || ''
   const roles: User['roles'] =
@@ -74,7 +81,12 @@ export async function DELETE(request: Request) {
   }
 
   const payload = await getPayload({ config: configPromise })
-  const body = (await request.json()) as SeedBody
+  // Битое тело — «край», а не сбой: 400, не 500 (общий `readJsonObject`).
+  const raw = await readJsonObject(request)
+  if (!raw) {
+    return Response.json({ error: 'Invalid JSON' }, { status: 400 })
+  }
+  const body = raw as SeedBody
   const email = (body.email || '').trim()
   if (!email) {
     return Response.json({ error: 'Email is required' }, { status: 400 })

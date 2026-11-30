@@ -74,6 +74,7 @@ CLAUDE.md / GEMINI.md / QWEN.md — тонкие адаптеры к AGENTS.md
 | **Данные** | PostgreSQL 17 + Drizzle | хранение; `versioned`-документы (Pages/Posts/Projects) читаются из таблицы версий | только через Payload (сырой SQL минует хуки и ломает публикацию) |
 | **Интеграции** | `web/src/server/integrations/` | Я.Диск (медиа-хранилище), VK (автоимпорт постов), DeepSeek (классификация), SARAFAN-gateway | вызываются хуками и таймером, не из фронта |
 | **Медиа** | `web/src/server/integrations/yandex-disk.ts`, `web/src/app/api/media/` | Я.Диск — первичное хранилище, локалка — TTL-кэш (30 дней) | proxy endpoint `/api/media/file/[id]` → Я.Диск; очистка — `gonba-media-cache.timer` |
+| **Я.Диск (клиент)** | `web/src/server/integrations/yandex-disk.ts`, `web/src/server/integrations/yandex-disk-gallery.ts` | **один** HTTP-клиент к Диску: токен + таймаут (15 с) + повтор (2); галерея ходит через него же, а не отдельным клиентом | зовут хуки `Media`, `/api/media/*`, `/api/yadisk/*`, `/yadisk-api/*`, галерея проектов; **тело-файл не переигрывается** — на повтор открывается свежий поток |
 | **Предохранители (rate-limit)** | `web/src/server/rate-limit/fixedWindow.ts` | единый in-memory fixed-window счётчик запросов; две формы ответа под прежние вызовы (`rateLimit`, `checkRateLimit`) | зовут UGC-хуки, `/api/ugc/*`, `/api/bookings`, медиа-прокси, чат; **без `server-only`** — его тянет `payload.config.ts` |
 | **Доступ (роли и гейты)** | `web/src/server/auth/roles.ts`, `web/src/server/auth/requireAdmin.ts` | единая механика «есть ли у пользователя роль из набора» (`hasAnyRole`) + гейт `requireAdmin` (admin\|manager) | зовут API-маршруты, UGC-ownership, `jobs.access.run` в `payload.config.ts`; **набор ролей остаётся на своём месте** — у каждого гейта своя политика |
 | **Local API (поиск по id)** | `web/src/server/payload/findById.ts` | загрузка документа по id с честным разделением «нет документа» (404) и «сбой хранилища» (500) | зовут `/api/ugc/*`, `/api/media/*`, UGC-хуки (`assertVisibleTarget`) |
@@ -116,6 +117,16 @@ GitHub: push ──► ci.yml (web-quality) ──► workflow_run ──► dep
   пять маршрутов и UGC-хуки ловили **любую** ошибку `catch`-ом и отдавали 404 — сбой
   хранилища выглядел как отсутствие записи. Теперь различение живёт в
   `server/payload/findById.ts`: `null` = «документа нет», всё остальное пробрасывается.
+- **Тело-запроса, которое нельзя переиграть.** Файловый поток, отданный в `fetch`,
+  на повторе непригоден (`fetch` бросает «body should not be disturbed or locked») —
+  то есть повтор молча НЕ происходит, а настоящая причина сбоя теряется. Поэтому
+  клиент Я.Диска принимает **фабрику тела**: на каждой попытке открывается свежий
+  поток, а поток неудачной попытки закрывается (иначе висит файловый дескриптор).
+  Общее правило: если тело нельзя переиграть — повтор обязан пересоздавать его.
+- **Яндекс.Диск — один клиент.** Нормализация пути Диска (`normalizeApiPath`) и
+  HTTP-обход (`yandexFetch`: токен + таймаут + повтор) живут в
+  `server/integrations/yandex-disk.ts`. Копии нормализации были в шести файлах, а
+  галерея ходила в Диск отдельным клиентом без таймаута и без повтора.
 
 ### Маршрут приёма нового промта
 

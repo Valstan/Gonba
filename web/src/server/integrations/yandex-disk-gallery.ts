@@ -2,9 +2,7 @@ import 'server-only'
 
 import { unstable_cache } from 'next/cache'
 
-import { resolveDiskPath, YandexDiskError } from './yandex-disk'
-
-const API_BASE = 'https://cloud-api.yandex.net/v1/disk'
+import { resolveDiskPath, yandexFetch, YandexDiskError, YANDEX_DISK_API_BASE } from './yandex-disk'
 
 export type YandexGalleryItem = {
   name: string
@@ -30,16 +28,20 @@ type YandexResourceResponse = {
   }
 }
 
-function getToken(): string | null {
-  return process.env.YANDEX_DISK_TOKEN || null
-}
-
+/**
+ * Листинг папки на Я.Диске — только изображения.
+ *
+ * **Раньше здесь был второй клиент Диска:** свой `API_BASE`, свой `getToken()`
+ * и сырой `fetch` — без таймаута и без повтора. Итог: зависшее соединение с
+ * Диском держало SSR-запрос бесконечно, а разовый сетевой сбой ронял галерею
+ * там, где остальные вызовы Диска переживали его повтором.
+ *
+ * Теперь запрос идёт через общий `yandexFetch` — тот же таймаут, тот же повтор
+ * и тот же токен, что у всего остального модуля. Адрес, поля, сортировка и
+ * фильтр «только картинки» — прежние.
+ */
 async function fetchFolder(folderPath: string, limit: number): Promise<YandexGalleryItem[]> {
-  const token = getToken()
-  if (!token) {
-    throw new YandexDiskError('YANDEX_DISK_TOKEN is not configured', 0)
-  }
-  const url = new URL(`${API_BASE}/resources`)
+  const url = new URL(`${YANDEX_DISK_API_BASE}/resources`)
   url.searchParams.set('path', resolveDiskPath(folderPath))
   url.searchParams.set('limit', String(Math.min(limit, 200)))
   url.searchParams.set('preview_size', 'M')
@@ -58,10 +60,14 @@ async function fetchFolder(folderPath: string, limit: number): Promise<YandexGal
   )
   url.searchParams.set('sort', '-modified')
 
-  const res = await fetch(url.toString(), {
-    headers: { Authorization: `OAuth ${token}`, Accept: 'application/json' },
-    next: { revalidate: 0 },
-  })
+  const res = await yandexFetch(
+    url.toString(),
+    {
+      headers: { Accept: 'application/json' },
+      next: { revalidate: 0 },
+    },
+    'Yandex Disk gallery list',
+  )
   if (!res.ok) {
     const body = await res.text().catch(() => '')
     throw new YandexDiskError(`Yandex Disk list failed: ${res.status}`, res.status, body)
