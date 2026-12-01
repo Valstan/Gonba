@@ -365,13 +365,23 @@ export const cleanupYandexTrash = async (
     throw error
   }
 
+  // СНАЧАЛА собираем протухшее, ПОТОМ удаляем.
+  //
+  // Список корзины — OFFSET-страница (`offset`/`limit` в API Я.Диска), и мы
+  // удаляем из него элементы, которые сами же обходим. Удалённый элемент
+  // сдвигает список, поэтому следующий OFFSET-шаг начинается правее, и часть
+  // протухшего не вычищалась — «хвост» корзины жил дольше срока.
+  //
+  // Теперь обход идёт по НЕИЗМЕНЯЕМОМУ списку, а удаление — отдельным шагом.
+  const expiredPaths: string[] = []
+
   while (true) {
     let data: Awaited<ReturnType<typeof listYandexDiskFolder>>
     try {
       data = await listYandexDiskFolder(trashPath, offset, limit)
     } catch (error) {
       if (error instanceof YandexDiskError && error.status === 404) {
-        return
+        break
       }
       throw error
     }
@@ -384,33 +394,37 @@ export const cleanupYandexTrash = async (
       const date = new Date(timestamp)
       if (Number.isNaN(date.getTime())) continue
       if (date.getTime() < cutoff) {
-        try {
-          await deleteYandexResource(item.path)
-        } catch (error) {
-          if (error instanceof YandexDiskError) {
-            const code = getYandexErrorFromResponse(error)
-            // Deleted or missing objects in trash should not spam logs.
-            if (error.status === 404 && code === 'DiskNotFoundError') {
-              continue
-            }
-          }
-
-          if (options?.onItemError) {
-            const status = error instanceof YandexDiskError ? error.status : undefined
-            const code = error instanceof YandexDiskError ? getYandexErrorFromResponse(error) : null
-            options.onItemError({
-              path: item.path,
-              status,
-              code,
-              message: error instanceof Error ? error.message : 'Unknown cleanup error',
-            })
-          }
-        }
+        expiredPaths.push(item.path)
       }
     }
 
     if (items.length < limit) break
     offset += limit
+  }
+
+  for (const path of expiredPaths) {
+    try {
+      await deleteYandexResource(path)
+    } catch (error) {
+      if (error instanceof YandexDiskError) {
+        const code = getYandexErrorFromResponse(error)
+        // Deleted or missing objects in trash should not spam logs.
+        if (error.status === 404 && code === 'DiskNotFoundError') {
+          continue
+        }
+      }
+
+      if (options?.onItemError) {
+        const status = error instanceof YandexDiskError ? error.status : undefined
+        const code = error instanceof YandexDiskError ? getYandexErrorFromResponse(error) : null
+        options.onItemError({
+          path,
+          status,
+          code,
+          message: error instanceof Error ? error.message : 'Unknown cleanup error',
+        })
+      }
+    }
   }
 }
 

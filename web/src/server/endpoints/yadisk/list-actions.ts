@@ -15,17 +15,17 @@ import {
   YandexDiskError,
 } from '@/server/integrations/yandex-disk'
 import { requireAdmin } from '@/server/auth/requireAdmin'
+import { readBoolean } from '@/utilities/booleans'
+import {
+  folderPrefix,
+  getParentPath,
+  isPathUnderFolder,
+  movePathBetweenFolders,
+  normalizeDiskPath,
+} from '@/utilities/diskPaths'
 import { readJsonObject } from '@/utilities/requestBody'
 
 const sanitizeName = (name: string) => name.replaceAll('/', '').trim()
-
-const getParentPath = (targetPath: string) => {
-  if (!targetPath || targetPath === '/') return '/'
-  const normalized = targetPath.endsWith('/') ? targetPath.slice(0, -1) : targetPath
-  const idx = normalized.lastIndexOf('/')
-  if (idx <= 0) return '/'
-  return normalized.slice(0, idx)
-}
 
 const splitName = (name: string) => {
   const idx = name.lastIndexOf('.')
@@ -36,19 +36,52 @@ const splitName = (name: string) => {
 const updateMediaPathsForMove = async (from: string, to: string, isDir: boolean) => {
   const payload = await getPayload({ config: configPromise })
   const limit = 100
-  let page = 1
 
+  // Пути — в том виде, в котором они лежат в БД: с ведущим слэшем и без
+  // хвостового (`media.yandexPath` приходит от самого Диска в таком виде).
+  const fromRoot = normalizeDiskPath(from)
+  const toRoot = normalizeDiskPath(to)
+
+  // SQL-фильтр — СУПЕРСЕТ нужного множества: `contains` ищет вхождение
+  // подстроки в любом месте пути, а точность даёт проверка `isPathUnderFolder`
+  // ниже (она сравнивает по границе «/»).
+  //
+  // Раньше здесь стоял `like: ${from}/`. У Payload `like` по ТЕКСТОВОМУ полю —
+  // это не «начинается с», а «содержит каждое пробельное слово»:
+  // `ILIKE '%/Мои%' AND ILIKE '%фото/%'` (см.
+  // `@payloadcms/drizzle/dist/queries/parseParams.js`). Для пути с пробелом
+  // отбор разъезжался: в выборку попадали чужие файлы, а нужные могли не
+  // попасть. `contains` — это одно `ILIKE '%значение%'` целиком, без разбиения
+  // по словам. Для пути без пробелов `like` и `contains` совпадали — то есть
+  // разница была ровно в пробелах.
   const where = isDir
     ? {
         yandexPath: {
-          like: `${from}/`,
+          contains: folderPrefix(fromRoot),
         },
       }
     : {
         yandexPath: {
-          equals: from,
+          equals: fromRoot,
         },
       }
+
+  // СНАЧАЛА собираем, ПОТОМ меняем.
+  //
+  // `payload.find` по страницам — это OFFSET: `offset = (page - 1) * limit`
+  // (см. `@payloadcms/drizzle/dist/find/findMany.js`), а `totalPages` считается
+  // отдельным `countDistinct` по той же выборке. Обновляя `yandexPath`, мы
+  // меняем поле, по которому построен `where`, — обновлённые записи выпадают
+  // из выборки, и следующий OFFSET-шаг пропускает записи, которые мы ещё не
+  // посмотрели (а `totalPages` тем временем уменьшается, и цикл может
+  // закончиться раньше времени).
+  //
+  // Итог был не косметическим: после переноса папки часть медиатеки оставалась
+  // со старым `yandexPath` → битые превью через `/api/media/file/[id]`.
+  //
+  // Поэтому обход идёт по НЕИЗМЕНЯЕМОЙ выборке, а правка — отдельным шагом.
+  const targets: Array<{ id: number; nextPath: string }> = []
+  let page = 1
 
   while (true) {
     const result = await payload.find({
@@ -64,24 +97,30 @@ const updateMediaPathsForMove = async (from: string, to: string, isDir: boolean)
     for (const doc of result.docs) {
       const currentPath = typeof doc.yandexPath === 'string' ? doc.yandexPath : ''
       if (!currentPath) continue
-      if (isDir && !currentPath.startsWith(`${from}/`)) continue
-      const nextPath = isDir ? `${to}${currentPath.slice(from.length)}` : to
+      if (isDir && !isPathUnderFolder(currentPath, fromRoot)) continue
+      const nextPath = isDir
+        ? movePathBetweenFolders(currentPath, fromRoot, toRoot)
+        : toRoot
       if (nextPath === currentPath) continue
-      await payload.update({
-        collection: 'media',
-        id: doc.id,
-        data: {
-          yandexPath: nextPath,
-          yandexCheckedAt: null,
-        },
-        overrideAccess: true,
-      })
+      targets.push({ id: doc.id, nextPath })
     }
 
     const currentPage = Number(result.page || page || 1)
     const totalPages = Number(result.totalPages || 1)
     if (currentPage >= totalPages) break
     page += 1
+  }
+
+  for (const target of targets) {
+    await payload.update({
+      collection: 'media',
+      id: target.id,
+      data: {
+        yandexPath: target.nextPath,
+        yandexCheckedAt: null,
+      },
+      overrideAccess: true,
+    })
   }
 }
 
@@ -169,13 +208,12 @@ export async function handleYadiskPost(request: Request) {
         const parent = getParentPath(to)
         await ensureYandexPath(parent)
         await moveYandexResource(from, to)
-        const syncMedia =
-          body.syncMedia === true ||
-          body.syncMedia === 'true' ||
-          body.syncMedia === '1' ||
-          body.syncMedia === 1
-        const isDir =
-          body.isDir === true || body.isDir === 'true' || body.isDir === '1' || body.isDir === 1
+        // Флаги — общий разбор (`readBoolean`): раньше здесь стояла инлайновая
+        // проверка, а в `app/yadisk-api/sync/route.ts` — локальный `toBool` с тем
+        // же набором значений. Правило «что считается правдой» живёт в одном
+        // месте — иначе копии разъезжаются при правке любой из них.
+        const syncMedia = readBoolean(body.syncMedia)
+        const isDir = readBoolean(body.isDir)
         if (syncMedia) {
           await updateMediaPathsForMove(from, to, isDir)
         }

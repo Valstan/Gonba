@@ -4,6 +4,7 @@ import { getPayload } from 'payload'
 
 import { requireAdmin } from '@/server/auth/requireAdmin'
 import { normalizeApiPath } from '@/server/integrations/yandex-disk'
+import { folderPrefix, normalizeDiskPath } from '@/utilities/diskPaths'
 import { getServerSideURL } from '@/utilities/getURL'
 import { readJsonObject } from '@/utilities/requestBody'
 
@@ -91,10 +92,22 @@ export async function POST(request: Request) {
   }
 
   const payload = await getPayload({ config: configPromise })
-  const orPaths = paths.flatMap((path) => [
-    { yandexPath: { equals: path } },
-    { yandexPath: { like: `${path}/` } },
-  ])
+  const orPaths = paths.flatMap((path) => {
+    // Путь — в том виде, в котором он лежит в БД: `media.yandexPath` приходит
+    // от Диска с ведущим слэшем и без хвостового.
+    const root = normalizeDiskPath(path)
+    return [
+      { yandexPath: { equals: root } },
+      // `contains`, а не `like`. У Payload `like` по ТЕКСТОВОМУ полю — это не
+      // «начинается с», а «содержит каждое пробельное слово»:
+      // `ILIKE '%/Мои%' AND ILIKE '%фото/%'` (см.
+      // `@payloadcms/drizzle/dist/queries/parseParams.js`). Для пути с пробелом
+      // такой отбор разъезжался — в выборку попадали файлы из других папок, а
+      // нужные могли не попасть. `contains` — это одно `ILIKE '%значение%'`
+      // целиком, без разбиения по словам.
+      { yandexPath: { contains: folderPrefix(root) } },
+    ]
+  })
 
   const mediaDocs = await payload.find({
     collection: 'media',
