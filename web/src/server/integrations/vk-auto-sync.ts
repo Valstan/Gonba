@@ -350,6 +350,12 @@ export function extractVkPhotoUrls(post: VkWallPost): string[] {
  * `yandexSha256` (= sha файла на Я.Диске) → не плодит дубли в облаке.
  * `runCache` (sha→id) защищает от дублей в рамках одного прогона (до того как
  * afterChange успел проставить yandexSha256).
+ *
+ * Причина неудачи — в лог. Раньше тут стоял `catch { return null }` (и
+ * `if (!res.ok) return null`), то есть сбой сети или не-OK-ответ отдавали
+ * «фото нет» без единого слова: пост уходил в публикацию без картинки, и
+ * отличить «фото не было у поста» от «фото не скачалось» было невозможно.
+ * Результат прежний — `null` значит «фото пропущено», — но теперь след есть.
  */
 export async function downloadDedupMedia(
   payload: Payload,
@@ -359,7 +365,12 @@ export async function downloadDedupMedia(
 ): Promise<number | null> {
   try {
     const res = await fetch(imageUrl)
-    if (!res.ok) return null
+    if (!res.ok) {
+      payload.logger.warn(
+        `[vk-auto-sync] фото не скачалось: HTTP ${res.status} (${imageUrl}) — в публикации фото не будет`,
+      )
+      return null
+    }
     const buffer = Buffer.from(await (await res.blob()).arrayBuffer())
     const sha = crypto.createHash('sha256').update(buffer).digest('hex')
 
@@ -387,7 +398,10 @@ export async function downloadDedupMedia(
     const id = Number(doc.id)
     runCache.set(sha, id)
     return id
-  } catch {
+  } catch (error) {
+    payload.logger.warn(
+      `[vk-auto-sync] фото не скачалось: ${error instanceof Error ? error.message : String(error)} (${imageUrl}) — в публикации фото не будет`,
+    )
     return null
   }
 }
@@ -495,6 +509,10 @@ export async function syncVkSource(
   // прежний журнал» запись об ошибке уходит без `postId`, счётчик попыток не
   // растёт, и лимит из VK_MAX_IMPORT_ATTEMPTS никогда не срабатывает — то есть
   // мина остаётся взведённой при формально сделанном фиксе.
+  //
+  // `syncLogAtStart` наполняется сразу после чтения источника (см. ниже) —
+  // иначе сбой ДО этого места оставил бы его пустым, и catch записал бы в базу
+  // журнал из одной строки вместо дописанной к истории записи.
   let attemptedPostId: number | null = null
   let syncLogAtStart: NonNullable<VkAutoSync['syncLog']> = []
 
@@ -509,6 +527,16 @@ export async function syncVkSource(
     if (!sourceDoc) {
       return { success: false, status: 'error', message: 'Источник не найден' }
     }
+
+    // Журнал источника снимаем ЗДЕСЬ — сразу после чтения источника, а не
+    // позже. `catch` должен ДОПИСАТЬ в журнал запись об ошибке, а не заменить
+    // историю. Раньше значение наполнялось уже ПОСЛЕ вызова шлюза, поэтому
+    // любой сбой до выбора поста оставлял журнал пустым: недоступный шлюз
+    // (самое частое — протухший токен) приводил к записи `syncLog` из ОДНОЙ
+    // строки, то есть вся история источника исчезала. Вместе с ней исчезал
+    // и счётчик попыток импорта: `poisonedVkPostIds` считает ошибки по
+    // журналу, то есть обнуление журнала обнуляло и лимит попыток.
+    syncLogAtStart = sourceDoc.syncLog ?? []
 
     if (!sourceDoc.isEnabled) {
       return { success: false, status: 'skipped', message: 'Источник отключён' }
@@ -528,7 +556,7 @@ export async function syncVkSource(
           lastSyncStatus: 'pending',
           lastError: message,
           lastSyncAt: new Date().toISOString(),
-          syncLog: [logEntry('skipped', message), ...(sourceDoc.syncLog || [])].slice(0, 50),
+          syncLog: [logEntry('skipped', message), ...syncLogAtStart].slice(0, 50),
         },
       })
       return { success: false, status: 'pending', message }
@@ -592,7 +620,7 @@ export async function syncVkSource(
           lastSyncStatus: 'no-new-posts',
           lastSyncAt: new Date().toISOString(),
           lastError: null, // здоровый прогон — чистим возможный stale-текст ошибки
-          syncLog: [logEntry('no-new-posts', 'Нет постов в сообществе'), ...(sourceDoc.syncLog || [])].slice(0, 50),
+          syncLog: [logEntry('no-new-posts', 'Нет постов в сообществе'), ...syncLogAtStart].slice(0, 50),
         },
       })
       return { success: true, status: 'no-new-posts', message: 'Нет новых постов' }
@@ -603,7 +631,6 @@ export async function syncVkSource(
     // Посты, на которых мы уже сломались VK_MAX_IMPORT_ATTEMPTS раз, дальше не
     // трогаем: иначе один непроходимый пост запирает весь источник, а курсор
     // двигается только на успешном создании записи.
-    syncLogAtStart = sourceDoc.syncLog ?? []
     const poisoned = poisonedVkPostIds(syncLogAtStart)
     const { post: newPost, rejected } = selectNextVkPost(posts, lastId, poisoned)
     attemptedPostId = newPost?.id ?? null
@@ -636,7 +663,7 @@ export async function syncVkSource(
           lastSyncStatus: 'no-new-posts',
           lastSyncAt: new Date().toISOString(),
           lastError: null, // здоровый прогон — чистим возможный stale-текст ошибки
-          syncLog: [logEntry('no-new-posts', detail), ...(sourceDoc.syncLog || [])].slice(0, 50),
+          syncLog: [logEntry('no-new-posts', detail), ...syncLogAtStart].slice(0, 50),
         },
       })
       return { success: true, status: 'no-new-posts', message: detail }
