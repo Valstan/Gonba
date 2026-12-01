@@ -13,6 +13,7 @@ import {
   normalizeApiPath,
   YandexDiskError,
 } from '@/server/integrations/yandex-disk'
+import { readJsonObject } from '@/utilities/requestBody'
 
 type DiskImage = {
   path: string
@@ -208,8 +209,10 @@ export async function POST(request: Request) {
     return Response.json({ error: auth.message }, { status: auth.status })
   }
 
-  const body = (await request.json().catch(() => ({}))) as { path?: string }
-  const rawPath = body.path || ''
+  // Тело `null` — валидный JSON, но не объект: `request.json()` вернёт `null`
+  // БЕЗ исключения, и `body.path` упал бы TypeError → 500.
+  const body = (await readJsonObject(request)) ?? {}
+  const rawPath = typeof body.path === 'string' ? body.path : ''
   if (!rawPath) {
     return Response.json({ error: 'Требуется путь к файлу' }, { status: 400 })
   }

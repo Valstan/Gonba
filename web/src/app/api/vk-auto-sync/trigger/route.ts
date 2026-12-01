@@ -2,6 +2,7 @@ import { getPayload } from 'payload'
 import configPromise from '@payload-config'
 import { syncVkSource, syncAllVkSources } from '@/server/integrations/vk-auto-sync'
 import { hasAnyRole } from '@/server/auth/roles'
+import { readJsonObject } from '@/utilities/requestBody'
 
 export async function POST(request: Request) {
   const secret = process.env.CRON_SECRET
@@ -25,7 +26,10 @@ export async function POST(request: Request) {
 
   const payload = await getPayload({ config: configPromise })
 
-  const body = await request.json().catch(() => ({}))
+  // Тело `null` — валидный JSON, но не объект: `request.json()` вернёт `null`
+  // БЕЗ исключения, и `body.seed` упал бы TypeError → 500. Битое тело — тоже
+  // край: работаем с пустым телом, как и раньше.
+  const body = (await readJsonObject(request)) ?? {}
 
   // Seed: создать начальный источник
   if (body.seed) {
