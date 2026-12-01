@@ -79,6 +79,7 @@ CLAUDE.md / GEMINI.md / QWEN.md — тонкие адаптеры к AGENTS.md
 | **Доступ (роли и гейты)** | `web/src/server/auth/roles.ts`, `web/src/server/auth/requireAdmin.ts` | единая механика «есть ли у пользователя роль из набора» (`hasAnyRole`) + гейт `requireAdmin` (admin\|manager) | зовут API-маршруты, UGC-ownership, `jobs.access.run` в `payload.config.ts`; **набор ролей остаётся на своём месте** — у каждого гейта своя политика |
 | **Local API (поиск по id)** | `web/src/server/payload/findById.ts` | загрузка документа по id с честным разделением «нет документа» (404) и «сбой хранилища» (500) | зовут `/api/ugc/*`, `/api/media/*`, UGC-хуки (`assertVisibleTarget`) |
 | **Разбор входа** | `web/src/utilities/requestBody.ts`, `numbers.ts`, `dates.ts`, `hash.ts` | разбор тела запроса (`readJsonObject`, `readIntegerId`), нормализация чисел (`readBoundedInt`) и дат (`readIsoTimestamp`), общий примитив хеша (`hashWithSalt`) | зовут API-маршруты; общий контракт — «край = 400, а не 500», числа не доезжают до SQL как `NaN`, дата проверяется разбором полей (не `Date.parse`) |
+| **Пути и флаги** | `web/src/utilities/diskPaths.ts`, `booleans.ts` | общий разбор пути Я.Диска (`normalizeDiskPath`, `folderPrefix`, `isPathUnderFolder`, `getParentPath`) и «правдивого» флага (`readBoolean`) | зовут серверные обработчики Я.Диска и админский UI (`YandexDiskManager`); **без `server-only`** — модуль тянет и клиентский бандл |
 | **UGC** | `web/src/server/ugc/` | комментарии, реакции, жалобы, просмотры, антипрофан | дёргается хуками коллекций `Submissions*` и `ContentReports`; лимиты берёт из `server/rate-limit/` |
 | **SEO и поиск** | `web/src/seo/`, `web/src/search/` | метаданные, JSON-LD, синонимы, переиндексация | `search:beforeSync` → FTS-индекс; `npm run search:reindex` |
 | **Секреты** | `web/src/server/secrets/` | bootstrap из комнаты КАРМАНА, allowlist runtime-секретов | вызывается из `web/src/instrumentation.ts` до старта рантайма |
@@ -128,6 +129,18 @@ GitHub: push ──► ci.yml (web-quality) ──► workflow_run ──► dep
   HTTP-обход (`yandexFetch`: токен + таймаут + повтор) живут в
   `server/integrations/yandex-disk.ts`. Копии нормализации были в шести файлах, а
   галерея ходила в Диск отдельным клиентом без таймаута и без повтора.
+- **Не мутируй выборку, по которой идёшь.** `payload.find` по страницам — это
+  **OFFSET** (`offset = (page - 1) * limit`), а `totalPages` считается отдельным
+  `countDistinct` по той же выборке. Если в цикле меняется поле, по которому
+  построен `where` (например, `media.yandexPath`), — обновлённые записи выпадают
+  из выборки, и следующий OFFSET-шаг их пропускает. Правило: **сначала собрать
+  цели, потом изменить** (фаза сбора только читает — выборка стабильна). Тот же
+  класс — список корзины Я.Диска: удаление из обходимого набора сдвигает
+  `offset`.
+- **`like` по текстовому полю — не «начинается с».** У Payload это «содержит
+  каждое пробельное слово»: `ILIKE '%/Мои%' AND ILIKE '%фото/%'`. Для пути с
+  пробелом отбор разъезжается; `contains` — это одно `ILIKE '%значение%'`
+  целиком. Точность отбора по папке даёт проверка в коде (граница «/»), а не SQL.
 
 ### Маршрут приёма нового промта
 

@@ -8,11 +8,8 @@ import {
   getYandexResource,
 } from '@/server/integrations/yandex-disk'
 import { readBoundedInt } from '@/utilities/numbers'
+import { readBoolean } from '@/utilities/booleans'
 import { readJsonObject } from '@/utilities/requestBody'
-
-const toBool = (value: unknown) => {
-  return value === true || value === 'true' || value === 1 || value === '1'
-}
 
 export async function POST(request: Request) {
   const auth = await requireAdmin(request)
@@ -26,7 +23,7 @@ export async function POST(request: Request) {
   const body = (await readJsonObject(request)) ?? {}
   const page = readBoundedInt(body.page, { fallback: 1, min: 1, max: 100000 })
   const limit = readBoundedInt(body.limit, { fallback: 50, min: 1, max: 200 })
-  const dryRun = toBool(body.dryRun)
+  const dryRun = readBoolean(body.dryRun)
 
   const payload = await getPayload({ config: configPromise })
   const result = await payload.find({
@@ -148,7 +145,7 @@ export async function GET(request: Request) {
   // был `1` — то есть за раз сканировался ОДИН медиафайл вместо пятидесяти.
   const page = readBoundedInt(searchParams.get('page'), { fallback: 1, min: 1, max: 100000 })
   const limit = readBoundedInt(searchParams.get('limit'), { fallback: 50, min: 1, max: 200 })
-  const dryRun = toBool(searchParams.get('dryRun'))
+  const dryRun = readBoolean(searchParams.get('dryRun'))
 
   return POST(
     new Request(request.url, {

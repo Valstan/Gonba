@@ -4,6 +4,8 @@ import Image from 'next/image'
 import { useSearchParams } from 'next/navigation'
 import React, { useCallback, useMemo, useRef, useState } from 'react'
 
+import { getParentPath } from '@/utilities/diskPaths'
+
 import { ActionToolbar } from './components/ActionToolbar'
 import { Breadcrumbs } from './components/Breadcrumbs'
 import { CloudTitlebar } from './components/CloudTitlebar'
@@ -78,14 +80,6 @@ const getNameFromPath = (path: string) => {
   if (!path) return ''
   const parts = path.split('/').filter(Boolean)
   return parts[parts.length - 1] || ''
-}
-
-const getParentPath = (value: string) => {
-  if (!value || value === '/') return '/'
-  const normalized = value.endsWith('/') ? value.slice(0, -1) : value
-  const idx = normalized.lastIndexOf('/')
-  if (idx <= 0) return '/'
-  return normalized.slice(0, idx)
 }
 
 const splitPath = (path: string) => {
