@@ -23,6 +23,11 @@
  *   - иначе дробная часть отбрасывается (`1.9` → `1`), значение зажимается в
  *     `[min, max]`.
  *
+ * Два входа: `readBoundedInt` — число с границами (для `limit`/`page`), и
+ * `readFiniteNumber` — «число или ничего» (для id и счётчиков, где «значения
+ * нет» — это `null`, а не дефолт). Оба построены на одном разборе строки, и
+ * оба **никогда** не возвращают `NaN` или `Infinity`.
+ *
  * Модуль намеренно без `server-only` и без зависимостей: его берут и серверные
  * маршруты, и код, исполняемый вне Next-сборки.
  */
@@ -36,8 +41,22 @@ export type BoundedIntOptions = {
   max?: number
 }
 
-/** Конечное число из значения входа; `null`, если это не число. */
-function toFiniteNumber(value: unknown): number | null {
+/**
+ * Конечное число из значения входа; `null`, если это не число.
+ *
+ * Единственное место, где «строка → число» вообще происходит. Отдельный
+ * экспорт, потому что разбор числа нужен в двух видах: с зажимом в границы
+ * (`readBoundedInt` — для `limit`/`page`) и без зажима, «число или ничего»
+ * (для id и счётчиков, где «значения нет» — это `null`, а не дефолт).
+ *
+ * **Почему `Number.isFinite`, а не `!Number.isNaN`.** `Number('1e999')` — это
+ * `Infinity`, и `Infinity` — не `NaN`, то есть проверка «не NaN» его
+ * пропускала. Такое значение — не ни id, ни количество: Payload такие
+ * значения не отсекает (`isNumber` и `isValidID` смотрят на `!Number.isNaN`),
+ * и они доезжают до БД, где становятся либо нарушением внешнего ключа, либо
+ * бессмысленным `numeric` в колонке.
+ */
+export function readFiniteNumber(value: unknown): number | null {
   if (typeof value === 'number') return Number.isFinite(value) ? value : null
   if (typeof value !== 'string') return null
 
@@ -57,7 +76,7 @@ export function readBoundedInt(value: unknown, options: BoundedIntOptions): numb
   const { fallback, min } = options
   const max = options.max ?? Number.POSITIVE_INFINITY
 
-  const parsed = toFiniteNumber(value)
+  const parsed = readFiniteNumber(value)
   if (parsed === null) return fallback
 
   const truncated = Math.trunc(parsed)

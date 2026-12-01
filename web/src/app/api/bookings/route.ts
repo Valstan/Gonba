@@ -6,6 +6,7 @@ import { validateBookingInput } from '@/server/booking/validateBooking'
 import { sendBookingNotification } from '@/server/notifications/sendBookingNotification'
 import { rateLimit } from '@/server/rate-limit/fixedWindow'
 import { clientIp } from '@/server/ugc/ugc'
+import { readFiniteNumber } from '@/utilities/numbers'
 import { readJsonObject } from '@/utilities/requestBody'
 
 export async function POST(request: Request) {
@@ -28,13 +29,15 @@ export async function POST(request: Request) {
     return Response.json({ errors: ['Некорректное тело запроса'] }, { status: 400 })
   }
 
-  const toNumber = (value: unknown) => {
-    if (typeof value === 'number' && Number.isFinite(value)) return value
-    if (typeof value === 'string' && value.trim() !== '' && !Number.isNaN(Number(value))) {
-      return Number(value)
-    }
-    return undefined
-  }
+  // Числа из тела — по канону проекта (`utilities/numbers.ts`), без локальной
+  // копии. Прежний локальный `toNumber` проверял строковую ветку только на
+  // `Number.isNaN`, а `Number('1e999')` — это `Infinity`, и `Infinity` — не
+  // `NaN`. Такое значение — не ни id, ни количество: Payload его не отсекает
+  // (`isNumber`/`isValidID` смотрят на `!Number.isNaN`), и оно доезжало до
+  // базы (нарушение внешнего ключа по relationship-id либо бессмысленный
+  // `numeric` в `guests`). В тексте заявки это было видно без всякой базы:
+  // `productId: '1e999'` давал notes «Товар #Infinity».
+  const toNumber = (value: unknown) => readFiniteNumber(value) ?? undefined
 
   const productId = toNumber(body.productId)
   const productPrefix = productId ? `Товар #${productId}\n` : ''

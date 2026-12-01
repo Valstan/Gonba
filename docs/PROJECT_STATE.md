@@ -78,7 +78,7 @@ CLAUDE.md / GEMINI.md / QWEN.md — тонкие адаптеры к AGENTS.md
 | **Предохранители (rate-limit)** | `web/src/server/rate-limit/fixedWindow.ts` | единый in-memory fixed-window счётчик запросов; две формы ответа под прежние вызовы (`rateLimit`, `checkRateLimit`) | зовут UGC-хуки, `/api/ugc/*`, `/api/bookings`, медиа-прокси, чат; **без `server-only`** — его тянет `payload.config.ts` |
 | **Доступ (роли и гейты)** | `web/src/server/auth/roles.ts`, `web/src/server/auth/requireAdmin.ts` | единая механика «есть ли у пользователя роль из набора» (`hasAnyRole`) + гейт `requireAdmin` (admin\|manager) | зовут API-маршруты, UGC-ownership, `jobs.access.run` в `payload.config.ts`; **набор ролей остаётся на своём месте** — у каждого гейта своя политика |
 | **Local API (поиск по id)** | `web/src/server/payload/findById.ts` | загрузка документа по id с честным разделением «нет документа» (404) и «сбой хранилища» (500) | зовут `/api/ugc/*`, `/api/media/*`, UGC-хуки (`assertVisibleTarget`) |
-| **Разбор входа** | `web/src/utilities/requestBody.ts`, `numbers.ts`, `dates.ts`, `hash.ts` | разбор тела запроса (`readJsonObject`, `readIntegerId`), нормализация чисел (`readBoundedInt`) и дат (`readIsoTimestamp`), общий примитив хеша (`hashWithSalt`) | зовут API-маршруты; общий контракт — «край = 400, а не 500», числа не доезжают до SQL как `NaN`, дата проверяется разбором полей (не `Date.parse`) |
+| **Разбор входа** | `web/src/utilities/requestBody.ts`, `numbers.ts`, `dates.ts`, `hash.ts` | разбор тела запроса (`readJsonObject`, `readIntegerId`), нормализация чисел (`readBoundedInt` — с границами, `readFiniteNumber` — «число или ничего») и дат (`readIsoTimestamp`), общий примитив хеша (`hashWithSalt`) | зовут API-маршруты; общий контракт — «край = 400, а не 500», числа не доезжают до SQL как `NaN`/`Infinity`, дата проверяется разбором полей (не `Date.parse`) |
 | **Пути и флаги** | `web/src/utilities/diskPaths.ts`, `booleans.ts` | общий разбор пути Я.Диска (`normalizeDiskPath`, `folderPrefix`, `isPathUnderFolder`, `getParentPath`) и «правдивого» флага (`readBoolean`) | зовут серверные обработчики Я.Диска и админский UI (`YandexDiskManager`); **без `server-only`** — модуль тянет и клиентский бандл |
 | **UGC** | `web/src/server/ugc/` | комментарии, реакции, жалобы, просмотры, антипрофан | дёргается хуками коллекций `Submissions*` и `ContentReports`; лимиты берёт из `server/rate-limit/` |
 | **SEO и поиск** | `web/src/seo/`, `web/src/search/` | метаданные, JSON-LD, синонимы, переиндексация | `search:beforeSync` → FTS-индекс; `npm run search:reindex` |
@@ -141,6 +141,22 @@ GitHub: push ──► ci.yml (web-quality) ──► workflow_run ──► dep
   каждое пробельное слово»: `ILIKE '%/Мои%' AND ILIKE '%фото/%'`. Для пути с
   пробелом отбор разъезжается; `contains` — это одно `ILIKE '%значение%'`
   целиком. Точность отбора по папке даёт проверка в коде (граница «/»), а не SQL.
+- **Канон разбора обязан стоять в том же месте, где вход доезжает до БД.**
+  Правило «даты — по полям, числа — конечные» живёт в `utilities/dates.ts` и
+  `utilities/numbers.ts`; локальная копия разбора рядом с маршрутом — это
+  расхождение (G573 у brain: правило в двух местах чинится в одном). Проверено
+  01.12: `Date.parse` в заявках принимал `2026-02-30` (Postgres такую дату не
+  принимает ⇒ 500 вместо 400), а локальный `toNumber` пропускал `Infinity`
+  (`Number('1e999')`), потому что guard смотрел на `!Number.isNaN` — а
+  `Infinity` это не `NaN`. **Фреймворкные валидаторы наследуют ту же дыру:**
+  `isNumber` и `isValidID` у Payload тоже смотрят на `!Number.isNaN`.
+- **Снимок истории для обработчика ошибки берётся ДО точки отказа.** Журнал
+  источника VK (`syncLog`) — это одновременно видимая история прогонов **и**
+  счётчик попыток непроходимого поста (`poisonedVkPostIds` считает ошибки по
+  журналу). Если снимок берётся уже после вызова, который может упасть, то
+  `catch` не «дописывает» запись, а **заменяет** журнал пустым: вся история
+  исчезает вместе со счётчиком. Проверено 01.12: недоступный шлюз (протухший
+  токен — самое частое) обнулял журнал источника целиком.
 
 ### Маршрут приёма нового промта
 
