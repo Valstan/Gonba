@@ -1,8 +1,7 @@
-import { createHash } from 'crypto'
-
 import 'server-only'
 
 import { extractClientIp } from './clientIp'
+import { hashWithSalt } from './hash'
 
 let warnedAboutFallback = false
 
@@ -51,7 +50,7 @@ function resolveSalt(): string {
 export function hashIp(rawIp: string | null | undefined): string {
   const salt = resolveSalt()
   const ip = (rawIp || 'unknown').trim()
-  return createHash('sha256').update(`${salt}:${ip}`).digest('hex').slice(0, 32)
+  return hashWithSalt(salt, ip)
 }
 
 export function getRequestIpHash(headers: Headers): string {

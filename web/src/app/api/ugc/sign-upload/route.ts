@@ -9,6 +9,7 @@ import {
   publicUrl,
 } from '@/server/ugc/s3'
 import { clientIp, UGC_MAX_PHOTO_MB, UGC_MAX_VIDEO_MB } from '@/server/ugc/ugc'
+import { readJsonObject } from '@/utilities/requestBody'
 
 // Выдаёт браузеру presigned PUT-ссылку для прямой загрузки фото/видео в Object Storage,
 // минуя наш слабый бокс. Сам файл сюда НЕ грузится — только метаданные (тип/размер).
@@ -20,12 +21,6 @@ export const dynamic = 'force-dynamic'
 
 const RL_MAX = 30 // запросов на подпись
 const RL_WINDOW_MS = 10 * 60 * 1000 // за 10 минут на IP
-
-type Body = {
-  kind?: unknown
-  contentType?: unknown
-  sizeBytes?: unknown
-}
 
 export async function POST(req: Request) {
   const ip = clientIp(req.headers)
@@ -45,10 +40,11 @@ export async function POST(req: Request) {
     )
   }
 
-  let body: Body
-  try {
-    body = (await req.json()) as Body
-  } catch {
+  // Тело `null` — это валидный JSON, но не объект: `req.json()` вернёт `null`
+  // БЕЗ исключения, и обращение к `body.kind` падало бы TypeError → 500.
+  // Общий разбор тела: битое/не-объектное тело — край (400), а не сбой.
+  const body = await readJsonObject(req)
+  if (!body) {
     return NextResponse.json({ error: 'Некорректный запрос.' }, { status: 400 })
   }
 

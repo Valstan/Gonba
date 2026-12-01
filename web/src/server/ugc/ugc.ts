@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 
 import { extractClientIp } from '@/utilities/clientIp'
+import { hashWithSalt } from '@/utilities/hash'
 import { hasAnyRole } from '@/server/auth/roles'
 
 // Общие константы и утилиты «Народной ленты» (UGC фото/видео). Портировано из Sabantuy
@@ -95,7 +96,7 @@ function resolveSalt(name: 'UGC_IP_SALT' | 'UGC_OWNER_SALT'): string {
 
 /** Необратимый хеш IP (для дедупа реакций/жалоб, не PII). */
 export function hashIp(ip: string): string {
-  return createHash('sha256').update(`${resolveSalt('UGC_IP_SALT')}:${ip}`).digest('hex').slice(0, 32)
+  return hashWithSalt(resolveSalt('UGC_IP_SALT'), ip)
 }
 
 // --- Владение контентом анонимом («удалить/править своё») ---

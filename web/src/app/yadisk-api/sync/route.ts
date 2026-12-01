@@ -7,12 +7,8 @@ import {
   getPublicResource,
   getYandexResource,
 } from '@/server/integrations/yandex-disk'
-
-const normalizeNumber = (value: unknown, fallback: number, min: number, max: number) => {
-  const parsed = typeof value === 'number' ? value : Number(value)
-  if (!Number.isFinite(parsed)) return fallback
-  return Math.min(Math.max(Math.trunc(parsed), min), max)
-}
+import { readBoundedInt } from '@/utilities/numbers'
+import { readJsonObject } from '@/utilities/requestBody'
 
 const toBool = (value: unknown) => {
   return value === true || value === 'true' || value === 1 || value === '1'
@@ -24,9 +20,12 @@ export async function POST(request: Request) {
     return Response.json({ error: auth.message }, { status: auth.status })
   }
 
-  const body = (await request.json().catch(() => ({}))) as Record<string, unknown>
-  const page = normalizeNumber(body.page, 1, 1, 100000)
-  const limit = normalizeNumber(body.limit, 50, 1, 200)
+  // Тело `null` — валидный JSON, но не объект: `request.json()` вернёт `null`
+  // БЕЗ исключения, и `body.page` упал бы TypeError → 500. Битое тело — тоже
+  // край: работаем с пустым телом (дефолты), как и раньше.
+  const body = (await readJsonObject(request)) ?? {}
+  const page = readBoundedInt(body.page, { fallback: 1, min: 1, max: 100000 })
+  const limit = readBoundedInt(body.limit, { fallback: 50, min: 1, max: 200 })
   const dryRun = toBool(body.dryRun)
 
   const payload = await getPayload({ config: configPromise })
@@ -144,8 +143,11 @@ export async function GET(request: Request) {
   }
 
   const { searchParams } = new URL(request.url)
-  const page = normalizeNumber(searchParams.get('page'), 1, 1, 100000)
-  const limit = normalizeNumber(searchParams.get('limit'), 50, 1, 200)
+  // Раньше здесь стоял локальный `normalizeNumber`, а `Number(null)` — это 0:
+  // заявленный дефолт `50` не срабатывал никогда, и без параметров `limit`
+  // был `1` — то есть за раз сканировался ОДИН медиафайл вместо пятидесяти.
+  const page = readBoundedInt(searchParams.get('page'), { fallback: 1, min: 1, max: 100000 })
+  const limit = readBoundedInt(searchParams.get('limit'), { fallback: 50, min: 1, max: 200 })
   const dryRun = toBool(searchParams.get('dryRun'))
 
   return POST(

@@ -1,0 +1,67 @@
+/**
+ * Нормализация целых чисел из входа (query-параметры, тело запроса).
+ *
+ * **Зачем.** Число, пришедшее от клиента, — это строка. Дальше оно уходит в SQL
+ * (`LIMIT`/`OFFSET`) или в арифметику пагинации, и любое «не число» обязано
+ * превратиться в заранее оговорённое значение, а не в `NaN`.
+ *
+ * **Что было.** Одну и ту же задачу решали три копии:
+ *
+ *   - `/api/vk-import/queue` — `Math.max(1, Math.min(200, Number(...)))`.
+ *     `Number('abc')` — это `NaN`, а `Math.min`/`Math.max` `NaN` не гасят: он
+ *     уезжает в Payload (`sanitizedLimit = limit ?? 10`, `NaN` не nullish → проходит)
+ *     → в SQL `LIMIT nan` → Postgres: «столбец "nan" не существует» → 500;
+ *   - `/api/projects/[slug]/chat` — `Number.parseInt` + `Number.isFinite` (работает);
+ *   - `/api/yadisk-api/sync` — локальный `normalizeNumber` (работает, но `Number(null)`
+ *     — это `0`, поэтому заявленный дефолт в GET-варианте не срабатывал никогда:
+ *     без параметров `limit` становился `1`, а не `50`).
+ *
+ * Здесь — одна реализация с явным контрактом:
+ *
+ *   - значение, которое не является конечным числом (`'abc'`, `''`, `null`,
+ *     `undefined`, `true`, объект, массив) → `fallback`;
+ *   - иначе дробная часть отбрасывается (`1.9` → `1`), значение зажимается в
+ *     `[min, max]`.
+ *
+ * Модуль намеренно без `server-only` и без зависимостей: его берут и серверные
+ * маршруты, и код, исполняемый вне Next-сборки.
+ */
+
+export type BoundedIntOptions = {
+  /** Значение, если на входе не число. */
+  fallback: number
+  /** Нижняя граница (включительно). */
+  min: number
+  /** Верхняя граница (включительно). По умолчанию — без ограничения. */
+  max?: number
+}
+
+/** Конечное число из значения входа; `null`, если это не число. */
+function toFiniteNumber(value: unknown): number | null {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null
+  if (typeof value !== 'string') return null
+
+  const trimmed = value.trim()
+  if (trimmed === '') return null
+
+  const parsed = Number(trimmed)
+  return Number.isFinite(parsed) ? parsed : null
+}
+
+/**
+ * Целое число из значения входа в заданных границах.
+ *
+ * Никогда не возвращает `NaN` и `Infinity` — это и есть весь смысл хелпера.
+ */
+export function readBoundedInt(value: unknown, options: BoundedIntOptions): number {
+  const { fallback, min } = options
+  const max = options.max ?? Number.POSITIVE_INFINITY
+
+  const parsed = toFiniteNumber(value)
+  if (parsed === null) return fallback
+
+  const truncated = Math.trunc(parsed)
+  if (truncated < min) return min
+  if (truncated > max) return max
+  return truncated
+}

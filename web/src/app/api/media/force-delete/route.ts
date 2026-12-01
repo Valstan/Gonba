@@ -2,6 +2,7 @@ import configPromise from '@payload-config'
 import { createPayloadRequest } from 'payload'
 
 import { hasAnyRole } from '@/server/auth/roles'
+import { readJsonObject } from '@/utilities/requestBody'
 
 /**
  * POST /api/media/force-delete   body: { id: number }
@@ -25,14 +26,15 @@ export async function POST(request: Request) {
     return Response.json({ error: 'Forbidden' }, { status: 403 })
   }
 
-  let body: { id?: unknown }
-  try {
-    body = (await request.json()) as { id?: unknown }
-  } catch {
+  // Общий разбор тела: битое/не-объектное тело — край (400), а не сбой.
+  const body = await readJsonObject(request)
+  if (!body) {
     return Response.json({ error: 'Invalid JSON' }, { status: 400 })
   }
 
-  const mediaId = Number(body?.id)
+  // `Number(...)`, а не общий `readIntegerId`: маршрут и раньше принимал
+  // строковые id («12»), и менять этот контракт незачем.
+  const mediaId = Number(body.id)
   if (!Number.isInteger(mediaId) || mediaId <= 0) {
     return Response.json({ error: 'Invalid id' }, { status: 400 })
   }

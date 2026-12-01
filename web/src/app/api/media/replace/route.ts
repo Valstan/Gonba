@@ -4,6 +4,7 @@ import { createPayloadRequest } from 'payload'
 import { mergeMediaInto } from '@/server/media-usage/repoint'
 import { findByIdOrNull } from '@/server/payload/findById'
 import { hasAnyRole } from '@/server/auth/roles'
+import { readJsonObject } from '@/utilities/requestBody'
 
 /**
  * POST /api/media/replace   body: { from: number, to: number }
@@ -30,15 +31,16 @@ export async function POST(request: Request) {
     return Response.json({ error: 'Forbidden' }, { status: 403 })
   }
 
-  let body: { from?: unknown; to?: unknown }
-  try {
-    body = (await request.json()) as { from?: unknown; to?: unknown }
-  } catch {
+  // Общий разбор тела: битое/не-объектное тело — край (400), а не сбой.
+  const body = await readJsonObject(request)
+  if (!body) {
     return Response.json({ error: 'Invalid JSON' }, { status: 400 })
   }
 
-  const fromId = Number(body?.from)
-  const toId = Number(body?.to)
+  // `Number(...)`, а не общий `readIntegerId`: маршрут и раньше принимал
+  // строковые id («12»), и менять этот контракт незачем.
+  const fromId = Number(body.from)
+  const toId = Number(body.to)
   if (!Number.isInteger(fromId) || fromId <= 0 || !Number.isInteger(toId) || toId <= 0) {
     return Response.json({ error: 'Invalid from/to id' }, { status: 400 })
   }

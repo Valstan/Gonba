@@ -2,6 +2,7 @@ import configPromise from '@payload-config'
 import { getPayload } from 'payload'
 
 import { requireAdmin } from '@/server/auth/requireAdmin'
+import { readJsonObject } from '@/utilities/requestBody'
 
 type QueueDoc = {
   id: number
@@ -139,9 +140,9 @@ export async function POST(request: Request, context: QueueRouteContext) {
     return Response.json({ error: 'Invalid queue id' }, { status: 400 })
   }
 
-  const body = (await request.json().catch(() => ({}))) as {
-    targetSectionSlug?: string
-  }
+  // Тело `null` — валидный JSON, но не объект: `request.json()` вернёт `null`
+  // БЕЗ исключения, и `body.targetSectionSlug` упал бы TypeError → 500.
+  const body = (await readJsonObject(request)) ?? {}
   const targetSectionSlug = normalizeSectionSlug(body.targetSectionSlug)
   if (!targetSectionSlug) {
     return Response.json({ error: 'targetSectionSlug is required' }, { status: 400 })

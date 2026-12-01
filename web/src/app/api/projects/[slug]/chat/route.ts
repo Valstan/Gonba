@@ -1,7 +1,10 @@
 import configPromise from '@payload-config'
 import { getPayload } from 'payload'
 
+import { readIsoTimestamp } from '@/utilities/dates'
 import { getRequestIpHash } from '@/utilities/getRequestIpHash'
+import { readBoundedInt } from '@/utilities/numbers'
+import { readJsonObject } from '@/utilities/requestBody'
 import { checkRateLimit } from '@/server/rate-limit/fixedWindow'
 import { queryProjectBySlug } from '@/app/(frontend)/projects/queries'
 
@@ -31,9 +34,18 @@ export async function GET(request: Request, { params }: RouteParams) {
   }
 
   const url = new URL(request.url)
-  const since = url.searchParams.get('since')
-  const limitRaw = Number.parseInt(url.searchParams.get('limit') || '50', 10)
-  const limit = Number.isFinite(limitRaw) ? Math.max(1, Math.min(100, limitRaw)) : 50
+
+  // `since` уходит в SQL как есть: Payload проверяет пути и операторы запроса,
+  // но НЕ значения дат. Мусорная дата → Postgres: «неверный синтаксис для типа
+  // timestamp with time zone» → 500. Проверяем ДО запроса: край → 400.
+  const sinceRaw = url.searchParams.get('since')
+  const since = sinceRaw ? readIsoTimestamp(sinceRaw) : null
+  if (sinceRaw && !since) {
+    return Response.json({ error: 'Invalid since timestamp' }, { status: 400 })
+  }
+
+  // Единая нормализация числа: `?limit=abc` не должен превращаться в NaN.
+  const limit = readBoundedInt(url.searchParams.get('limit'), { fallback: 50, min: 1, max: 100 })
 
   const payload = await getPayload({ config: configPromise })
 
@@ -87,10 +99,11 @@ export async function POST(request: Request, { params }: RouteParams) {
     )
   }
 
-  let body: Record<string, unknown> = {}
-  try {
-    body = (await request.json()) as Record<string, unknown>
-  } catch {
+  // Тело `null` — валидный JSON, но не объект: `request.json()` вернёт `null`
+  // БЕЗ исключения, и `body.authorName` упал бы TypeError → 500. Общий разбор
+  // тела: битое/не-объектное тело — край (400), а не сбой.
+  const body = await readJsonObject(request)
+  if (!body) {
     return Response.json({ error: 'Invalid JSON' }, { status: 400 })
   }
 

@@ -2,6 +2,7 @@ import configPromise from '@payload-config'
 import { getPayload } from 'payload'
 
 import { requireAdmin } from '@/server/auth/requireAdmin'
+import { readBoundedInt } from '@/utilities/numbers'
 
 type QueueListResponse = {
   docs: unknown[]
@@ -31,8 +32,15 @@ export async function GET(request: Request) {
   const url = new URL(request.url)
   const rawStatus = url.searchParams.get('status')?.trim()
   const status = rawStatus === 'published' || rawStatus === 'discarded' ? rawStatus : 'queued'
-  const limit = Math.max(1, Math.min(200, Number(url.searchParams.get('limit') || 100)))
-  const page = Math.max(1, Number(url.searchParams.get('page') || 1))
+
+  // Раньше здесь стояло `Math.max(1, Math.min(200, Number(...)))`: на
+  // нечисловом значении `Number` даёт `NaN`, `Math.min`/`Math.max` его не гасят,
+  // и `NaN` уезжал в Payload (`sanitizedLimit = limit ?? 10`, а `NaN` не nullish
+  // → проходит) → в SQL `LIMIT nan` → Postgres: «столбец "nan" не существует»
+  // → 500. Для `page` тот же `NaN` разваливал контракт ответа: `JSON.stringify(NaN)`
+  // даёт `null`, то есть `pagination.page` и `totalPages` приходили как `null`.
+  const limit = readBoundedInt(url.searchParams.get('limit'), { fallback: 100, min: 1, max: 200 })
+  const page = readBoundedInt(url.searchParams.get('page'), { fallback: 1, min: 1 })
 
   const result = await payload.find({
     collection: 'vkImportQueue',
