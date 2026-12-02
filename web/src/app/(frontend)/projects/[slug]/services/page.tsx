@@ -6,6 +6,7 @@ import { notFound } from 'next/navigation'
 import { Breadcrumbs } from '@/components/Breadcrumbs'
 import { Media } from '@/components/Media'
 import { queryProjectBySlug } from '../../queries'
+import { formatPrice } from '@/utilities/formatPrice'
 import { withRetry } from '@/utilities/withRetry'
 
 export const dynamic = 'force-static'
@@ -82,9 +83,9 @@ export default async function ProjectServicesPage({ params: paramsPromise }: Arg
                 {service.heroImage ? <Media resource={service.heroImage} className="rounded-lg" /> : null}
                 <h2 className="text-lg font-medium">{service.title || 'Услуга'}</h2>
                 {service.summary ? <p className="mt-2 text-sm text-muted-foreground">{service.summary}</p> : null}
-                {typeof service.price !== 'undefined' ? (
+                {formatPrice(service.price, service.currency) ? (
                   <p className="mt-2 text-sm text-muted-foreground">
-                    Цена: {service.price} {service.currency || 'RUB'}
+                    Цена: {formatPrice(service.price, service.currency)}
                   </p>
                 ) : null}
                 {service.slug ? (

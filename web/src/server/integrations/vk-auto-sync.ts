@@ -8,6 +8,12 @@ import { readNonNegativeIntEnv } from '@/utilities/env'
 import { parseVkCommunityIdentifier } from './vk-auto-sync-resolve'
 import { classifyVkPost } from './vk-classifier'
 import { gatewayCall, isGatewayConfigured } from './vk-gateway'
+import {
+  matchesVkSlugFamily,
+  vkPostSlug,
+  vkSlugNeedle,
+  vkStableSlug,
+} from './vkSlug'
 
 /**
  * Задержка между запросами к VK API (мс)
@@ -98,28 +104,6 @@ async function fetchVkPosts(
 }
 
 /**
- * Генерирует slug из текста (транслитерация)
- */
-function generateSlug(text: string): string {
-  const translit: Record<string, string> = {
-    а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'yo', ж: 'zh',
-    з: 'z', и: 'i', й: 'y', к: 'k', л: 'l', м: 'm', н: 'n', о: 'o',
-    п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'kh', ц: 'ts',
-    ч: 'ch', ш: 'sh', щ: 'shch', ъ: '', ы: 'y', ь: '', э: 'e', ю: 'yu',
-    я: 'ya',
-  }
-
-  return text
-    .toLowerCase()
-    .split('')
-    .map((char) => translit[char] ?? char)
-    .join('')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-|-$/g, '')
-    .substring(0, 80)
-}
-
-/**
  * Убирает VK-разметку упоминаний из текста: `[club226176537|Название]`,
  * `[id123|Имя]`, `[public..|..]`, `[https://..|текст]` → остаётся только
  * человекочитаемая часть («Название»). Делает посты/заголовки опрятными.
@@ -142,11 +126,13 @@ export function vkPostUrl(ownerId: number, postId: number): string {
  * начинается со `stable + '-'` (разделитель суффикса). Хвостовой `-` обязателен —
  * иначе `vk-123-41` ложно совпал бы с `vk-123-417`. Чистая функция (юнит-тест без БД);
  * применяется поверх `like`-кандидатов (Payload `like` = contains, грубый отбор).
+ *
+ * Правило переехало в `server/integrations/vkSlug.ts` — там, где живут все правила
+ * slug'ов VK-постов (и где теперь видно, что у ручной публикации из очереди было
+ * своё, несовместимое семейство). Здесь оставлен реэкспорт, чтобы старый импорт
+ * пути не сломался.
  */
-export function matchesStableVkSlug(slug: string | null | undefined, slugStable: string): boolean {
-  if (!slug) return false
-  return slug === slugStable || slug.startsWith(`${slugStable}-`)
-}
+export { matchesStableVkSlug } from './vkSlug'
 
 export type VkPostRejection = { id: number; reason: string }
 
@@ -825,27 +811,33 @@ export async function syncVkSource(
     // Slug: стабильный префикс `vk-<groupId>-<postId>` гарантирует уникальность
     // между группами и между постами одной группы, даже если text-suffix пуст
     // (emoji-only / только пунктуация). Text-suffix добавляется для читаемости URL.
-    const textSuffix = generateSlug(title)
-    const slugStable = `vk-${groupId}-${newPost.id}`
-    const slug = textSuffix
-      ? `${slugStable}-${textSuffix}`.substring(0, 100).replace(/-+$/, '')
-      : slugStable
+    // Правила построения — в `server/integrations/vkSlug.ts` (общие с ручной
+    // публикацией из очереди: иначе один и тот же VK-пост получил бы два разных
+    // slug'а и мог бы попасть на сайт дважды).
+    const slugStable = vkStableSlug(groupId, newPost.id)
+    const slug = vkPostSlug(groupId, newPost.id, title)
 
     // Idempotency по СТАБИЛЬНОМУ ключу `vk-<groupId>-<postId>` (а НЕ по полному slug):
     // text-suffix или смена формата генерации не должны плодить дубль. Грубо берём
-    // кандидатов через `like` (Payload `like` = contains), затем якорный отбор
-    // matchesStableVkSlug — чтобы `vk-123-41` не совпал с `vk-123-417`. Найдён —
-    // двигаем lastSyncedPostId, чтобы следующий запуск перешёл дальше.
+    // кандидатов через `like` (Payload `like` = contains) по общей подстроке обоих
+    // семейств slug'ов, затем якорный отбор matchesVkSlugFamily — чтобы
+    // `vk-123-41` не совпал с `vk-123-417`. Найден — двигаем lastSyncedPostId,
+    // чтобы следующий запуск перешёл дальше.
+    //
+    // Кандидаты берём по подстроке `<groupId>-<postId>`, а не по `vk-<groupId>-<postId>`:
+    // ручная публикация из очереди до 02.12 выдавала slug без префикса `vk-`, и её
+    // посты автосинк не видел — то есть импортировал тот же VK-пост заново. Теперь
+    // видно оба семейства, а якорный отбор не даёт склеить разные посты.
     const candidates = await payload.find({
       collection: 'posts',
       overrideAccess: true,
       depth: 0,
       pagination: false,
       select: { slug: true },
-      where: { slug: { like: slugStable } },
+      where: { slug: { like: vkSlugNeedle(groupId, newPost.id) } },
     })
     const existingDoc = candidates.docs.find((d) =>
-      matchesStableVkSlug((d as { slug?: string | null }).slug, slugStable),
+      matchesVkSlugFamily((d as { slug?: string | null }).slug, groupId, newPost.id),
     )
     if (existingDoc) {
       await payload.update({

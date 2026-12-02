@@ -7,6 +7,7 @@ import React from 'react'
 import { Breadcrumbs } from '@/components/Breadcrumbs'
 import { AdminManageActions } from '@/components/AdminOverlay'
 import { Media } from '@/components/Media'
+import { formatPrice } from '@/utilities/formatPrice'
 import { withRetry } from '@/utilities/withRetry'
 import { SITE } from '@/seo/site'
 
@@ -62,8 +63,8 @@ export default async function ServicesPage() {
               {service.summary && <p className="mt-3 line-clamp-3 text-sm text-muted-foreground">{service.summary}</p>}
               <div className="mt-5 flex items-center justify-between gap-3 text-sm">
                 <span className="font-medium text-amber-900">
-                  {service.price != null
-                    ? `от ${service.price} ${service.currency === 'RUB' ? '₽' : service.currency || '₽'}`
+                  {formatPrice(service.price, service.currency)
+                    ? `от ${formatPrice(service.price, service.currency)}`
                     : 'Стоимость по запросу'}
                 </span>
                 <span aria-hidden="true" className="text-xl text-amber-800">→</span>

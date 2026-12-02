@@ -3,13 +3,8 @@ import Link from 'next/link'
 
 import type { Product } from '@/payload-types'
 import { Media } from '@/components/Media'
+import { formatPrice } from '@/utilities/formatPrice'
 import { BookingDialog } from './BookingDialog'
-
-const formatPrice = (price?: number | null, currency?: string | null) => {
-  if (price == null) return null
-  const cur = currency === 'USD' ? '$' : currency === 'EUR' ? '€' : '₽'
-  return `${price.toLocaleString('ru-RU')} ${cur}`
-}
 
 type Props = {
   product: Product
