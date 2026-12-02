@@ -2,9 +2,14 @@ import type { CollectionBeforeValidateHook } from 'payload'
 
 import { APIError } from 'payload'
 
-import { rateLimit } from '@/server/rate-limit/fixedWindow'
 import { containsProfanity } from '../profanity'
-import { clampText, clientIp, isContentStaff, relId, UGC_MAX_AUTHOR } from '../ugc'
+import {
+  clampText,
+  enforceUgcRateLimit,
+  isContentStaff,
+  relId,
+  UGC_MAX_AUTHOR,
+} from '../ugc'
 import { assertVisibleTarget } from './ugcHelpers'
 
 // Комментарий к публикации (POST /api/submission-comments). Анонимно, постмодерация
@@ -21,12 +26,12 @@ export const rateLimitComment: CollectionBeforeValidateHook = async ({ data, ope
   if (isContentStaff(req.user)) return data
   if (!data || typeof data !== 'object') throw new APIError('Некорректный запрос.', 400)
 
-  const ip = clientIp(req.headers)
-  const { ok, retryAfterMs } = rateLimit(`ugc-comment:${ip}`, MAX, WINDOW_MS)
-  if (!ok) {
-    const mins = Math.max(1, Math.ceil(retryAfterMs / 60_000))
-    throw new APIError(`Слишком много комментариев. Попробуйте ещё раз через ${mins} мин.`, 429)
-  }
+  enforceUgcRateLimit(req.headers, {
+    key: 'ugc-comment',
+    max: MAX,
+    windowMs: WINDOW_MS,
+    subject: 'комментариев',
+  })
 
   const submissionId = relId(data.submission)
   if (!submissionId) throw new APIError('Не указана публикация.', 400)

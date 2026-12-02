@@ -2,12 +2,11 @@ import type { CollectionBeforeValidateHook } from 'payload'
 
 import { APIError } from 'payload'
 
-import { rateLimit } from '@/server/rate-limit/fixedWindow'
 import { containsProfanity } from '../profanity'
 import { isAllowedMime } from '../s3'
 import {
   clampText,
-  clientIp,
+  enforceUgcRateLimit,
   isContentStaff,
   OBJECT_KEY_RE,
   UGC_MAX_AUTHOR,
@@ -70,12 +69,14 @@ export const rateLimitSubmission: CollectionBeforeValidateHook = ({ data, operat
 
   // 1) rate-limit по IP — до обращения к БД. Одна публикация = один POST, даже если в
   //    ней много файлов (файлы грузятся прямо в S3 пресайн-PUT'ами, минуя этот хук).
-  const ip = clientIp(req.headers)
-  const { ok, retryAfterMs } = rateLimit(`ugc-submit:${ip}`, MAX, WINDOW_MS)
-  if (!ok) {
-    const mins = Math.max(1, Math.ceil(retryAfterMs / 60_000))
-    throw new APIError(`Слишком много загрузок. Попробуйте ещё раз через ${mins} мин.`, 429)
-  }
+  //    Форма отказа (429 + «через N мин.») — единая для всех UGC-предохранителей,
+  //    см. `enforceUgcRateLimit` в `server/ugc/ugc.ts`.
+  enforceUgcRateLimit(req.headers, {
+    key: 'ugc-submit',
+    max: MAX,
+    windowMs: WINDOW_MS,
+    subject: 'загрузок',
+  })
 
   // 2) обложка (верхнеуровневые поля = файл №1) + доп. файлы (массив media = №2…№N).
   validateMediaDescriptor(data, 'обложка')

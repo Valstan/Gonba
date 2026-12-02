@@ -51,7 +51,7 @@ export const gonbaProjects: ProjectSeed[] = [
     },
   },
   {
-    title: 'Вятскiй сборъ',
+    title: 'Вятский сборъ',
     shortLabel: 'Вятский сбор',
     slug: 'vyatskiy-sbor',
     projectType: 'productLine',

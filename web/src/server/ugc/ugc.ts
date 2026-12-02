@@ -1,9 +1,12 @@
 import { createHash } from 'node:crypto'
 
+import { APIError } from 'payload'
+
 import { extractClientIp } from '@/utilities/clientIp'
 import { readPositiveIntEnv } from '@/utilities/env'
 import { hashWithSalt } from '@/utilities/hash'
 import { hasAnyRole } from '@/server/auth/roles'
+import { rateLimit } from '@/server/rate-limit/fixedWindow'
 
 // Общие константы и утилиты «Народной ленты» (UGC фото/видео). Портировано из Sabantuy
 // (docs/plans/sabantuy-borrowings.md, этап 1); фазы фестиваля убраны — GONBA без сезона.
@@ -169,4 +172,55 @@ export function relId(v: unknown): number | undefined {
     return typeof id === 'number' ? id : undefined
   }
   return undefined
+}
+
+// --- Лимит частоты UGC по IP: одно место на пять предохранителей ---
+
+/**
+ * Решение по лимиту частоты: `ok` + **сколько минут ждать** до сброса окна.
+ *
+ * Минуты считаются здесь, а не в каждом вызывающем: формула
+ * `max(1, ceil(retryAfterMs / 60_000))` стояла в пяти местах одинаково, и
+ * разъехаться могла в любом — а вместе с ней разъезжается и текст ошибки.
+ */
+export type UgcRateLimitDecision = { ok: boolean; minutes: number }
+
+/**
+ * Проверка лимита частоты по IP клиента.
+ *
+ * Ключ корзины — `<key>:<ip>`, то есть ровно тот же, что был в хуках до
+ * этого (поведение не меняется: та же корзина, тот же лимит, то же окно).
+ */
+export function checkUgcRateLimit(
+  headers: Headers,
+  opts: { key: string; max: number; windowMs: number },
+): UgcRateLimitDecision {
+  const { ok, retryAfterMs } = rateLimit(
+    `${opts.key}:${clientIp(headers)}`,
+    opts.max,
+    opts.windowMs,
+  )
+  return { ok, minutes: Math.max(1, Math.ceil(retryAfterMs / 60_000)) }
+}
+
+/**
+ * То же, но с отказом: бросает `APIError` 429 с сообщением в единой форме
+ * «Слишком много <subject>. Попробуйте ещё раз через N мин.».
+ *
+ * Раньше эта форма была продублирована в пяти хуках коллекций
+ * (`rateLimitSubmission` / `rateLimitReport` / `rateLimitView` /
+ * `rateLimitComment` / `rateLimitReaction`) — шесть строк одинакового кода в
+ * пяти местах, где любая правка одного меняла бы только один из лимитов.
+ */
+export function enforceUgcRateLimit(
+  headers: Headers,
+  opts: { key: string; max: number; windowMs: number; subject: string },
+): void {
+  const decision = checkUgcRateLimit(headers, opts)
+  if (!decision.ok) {
+    throw new APIError(
+      `Слишком много ${opts.subject}. Попробуйте ещё раз через ${decision.minutes} мин.`,
+      429,
+    )
+  }
 }

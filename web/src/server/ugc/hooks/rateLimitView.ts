@@ -2,8 +2,14 @@ import type { CollectionBeforeValidateHook, Where } from 'payload'
 
 import { APIError } from 'payload'
 
-import { rateLimit } from '@/server/rate-limit/fixedWindow'
-import { clientIp, hashIp, isContentStaff, ownerHashFromHeaders, relId } from '../ugc'
+import {
+  clientIp,
+  enforceUgcRateLimit,
+  hashIp,
+  isContentStaff,
+  ownerHashFromHeaders,
+  relId,
+} from '../ugc'
 import { assertVisibleTarget } from './ugcHelpers'
 
 // Просмотр публикации (POST /api/submission-views). Анонимно, дедуп «один просмотр на
@@ -22,11 +28,12 @@ export const rateLimitView: CollectionBeforeValidateHook = async ({ data, operat
   if (!data || typeof data !== 'object') throw new APIError('Некорректный запрос.', 400)
 
   const ip = clientIp(req.headers)
-  const { ok, retryAfterMs } = rateLimit(`ugc-view:${ip}`, MAX, WINDOW_MS)
-  if (!ok) {
-    const mins = Math.max(1, Math.ceil(retryAfterMs / 60_000))
-    throw new APIError(`Слишком много действий. Попробуйте ещё раз через ${mins} мин.`, 429)
-  }
+  enforceUgcRateLimit(req.headers, {
+    key: 'ugc-view',
+    max: MAX,
+    windowMs: WINDOW_MS,
+    subject: 'действий',
+  })
 
   const submissionId = relId(data.submission)
   if (!submissionId) throw new APIError('Не указана публикация.', 400)

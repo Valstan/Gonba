@@ -9,7 +9,7 @@ const args = {
   projects: [
     { slug: 'gonba', title: 'Гоньба', summary: 'История села и события' },
     { slug: 'rural-tourism', title: 'Сельский туризм', summary: 'Экскурсии и отдых' },
-    { slug: 'vyatskiy-sbor', title: 'Вятскiй сборъ', summary: 'Чаи и мёд' },
+    { slug: 'vyatskiy-sbor', title: 'Вятский сборъ', summary: 'Чаи и мёд' },
   ],
   categories: ['posts', 'district-excursions', 'vyatskiy-sbor'],
 }

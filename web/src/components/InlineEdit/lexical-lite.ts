@@ -1,13 +1,23 @@
 /**
  * Лёгкая конвертация rich-text (Lexical) ↔ HTML для on-site редактора.
  *
- * Поддерживает: абзацы, заголовки (h2/h3), жирный, курсив, ссылки,
+ * Поддерживает: абзацы, заголовки (h1–h6), жирный, курсив, ссылки,
  * маркированные/нумерованные списки, переносы строк. Этого хватает для ~95%
  * правок «на ходу».
  *
- * Всё остальное (блоки mediaBlock/banner/cta/code, upload, horizontalrule и пр.)
- * считается «неподдержанным»: тогда редактор тела не предлагается, а правка идёт
+ * Всё остальное (блоки mediaBlock/banner/cta/code, upload, relationship,
+ * вложенные списки, подчёркивание/зачёркивание/инлайн-код и пр.) считается
+ * «неподдержанным»: тогда редактор тела не предлагается, а правка идёт
  * через /admin (см. hasUnsupportedNodes). Так мы НЕ теряем сложный контент.
+ *
+ * ⚠️ **Проверка неподдержанного рекурсивная и по типам узлов, а не «только
+ * верхний уровень».** Раньше она смотрела лишь на `root.children` и по трём
+ * типам (`block`/`upload`/`relationship`). Из-за этого **картинка внутри
+ * абзаца** (`upload`-узел как inline-ребёнок `paragraph`) считалась
+ * «поддерживаемой», а `inlineToHtml` её **молча выбрасывал**: картинка
+ * исчезала из HTML, а при сохранении — из живой страницы (см. разбор
+ * промта КАРМАНА #872). Тот же класс — узлы `relationship`, `code`, `tab`,
+ * вложенный `list` и текстовые форматы мимо «жирный+курсив».
  *
  * Используется только в браузере (DOMParser) из client-компонента редактора.
  */
@@ -15,24 +25,80 @@
 const FORMAT_BOLD = 1
 const FORMAT_ITALIC = 2
 
+/**
+ * Бит-флаги форматирования текста, которые редактор умеет отдать в HTML и
+ * принять обратно. Всё остальное (подчёркивание, зачёркивание, саб/супер,
+ * маркер, инлайн-код) — **молча потерялось бы** при пересборке текста,
+ * поэтому такой текст считается неподдерживаемым, а не «чинится на глаз».
+ */
+const SUPPORTED_TEXT_FORMAT = FORMAT_BOLD | FORMAT_ITALIC
+
 type LexNode = { type?: string; [k: string]: unknown }
 type LexRoot = { root?: { children?: LexNode[]; [k: string]: unknown } }
 
-/** Блочные типы верхнего уровня, которые умеет редактор. */
-const SUPPORTED_TOP_TYPES = new Set(['paragraph', 'heading', 'list', 'horizontalrule', 'linebreak'])
+/** Уровень заголовка: h1–h6 (Lexical так умеет). Отсутствующий → 'h2' (дефолт Lexical). */
+const headingTagOf = (node: LexNode): string => {
+  const tag = typeof node.tag === 'string' ? node.tag : ''
+  return /^h[1-6]$/.test(tag) ? tag : 'h2'
+}
 
-/** true, если контент содержит узлы верхнего уровня, которые редактор не умеет. */
+/** Заголовок с непригодным уровнем (не h1–h6 и не «пусто») → редактор его не умеет. */
+const hasUnsupportedHeadingTag = (node: LexNode): boolean => {
+  const tag = typeof node.tag === 'string' ? node.tag : ''
+  return tag !== '' && !/^h[1-6]$/.test(tag)
+}
+
+/**
+ * Есть ли в ИНЛАЙНОВОМ содержимом узел, который редактор не умеет отдать в
+ * HTML без потерь. Именно здесь ловится `upload`/`relationship` внутри
+ * абзаца (картинка в тексте) и вложенный список.
+ */
+function hasUnsupportedInline(children: unknown): boolean {
+  if (!Array.isArray(children)) return false
+  return children.some((raw) => {
+    const node = (raw ?? {}) as LexNode
+    const type = typeof node.type === 'string' ? node.type : ''
+    if (type === 'text') {
+      const format = typeof node.format === 'number' ? node.format : 0
+      return (format & ~SUPPORTED_TEXT_FORMAT) !== 0
+    }
+    if (type === 'linebreak') return false
+    if (type === 'link' || type === 'autolink') return hasUnsupportedInline(node.children)
+    // upload / relationship / code / tab / quote / mark / overflow / list → мимо
+    return true
+  })
+}
+
+/** Есть ли в БЛОКЕ узел, который редактор не умеет отдать в HTML без потерь. */
+function hasUnsupportedBlock(node: LexNode): boolean {
+  const type = typeof node?.type === 'string' ? node.type : ''
+  if (type === 'paragraph') return hasUnsupportedInline(node.children)
+  if (type === 'heading') {
+    if (hasUnsupportedHeadingTag(node)) return true
+    return hasUnsupportedInline(node.children)
+  }
+  if (type === 'list') {
+    const items = Array.isArray(node.children) ? (node.children as LexNode[]) : []
+    return items.some((li) => {
+      if (typeof li?.type === 'string' && li.type !== 'listitem') return true
+      return hasUnsupportedInline(li?.children)
+    })
+  }
+  if (type === 'horizontalrule') return false
+  // Любой другой блочный тип (block / upload / relationship / quote / …) → мимо
+  return true
+}
+
+/**
+ * true, если контент содержит узлы, которые редактор не умеет отдать без потерь.
+ *
+ * Проверка рекурсивная: верхнего уровня мало — `upload` внутри абзаца тоже
+ * нельзя отдать в HTML (иначе картинка исчезнет с сайта при сохранении).
+ */
 export function hasUnsupportedNodes(state: unknown): boolean {
   const root = (state as LexRoot)?.root
   if (!root || !Array.isArray(root.children)) return false
-  // horizontalrule поддерживаем на чтение (рендерим как <hr>), но при сериализации
-  // обратно его не теряем только если он один из немногих — для простоты считаем
-  // именно блоки/upload неподдерживаемыми.
-  return root.children.some((n) => {
-    const t = typeof n?.type === 'string' ? n.type : ''
-    if (t === 'block' || t === 'upload' || t === 'relationship') return true
-    return !SUPPORTED_TOP_TYPES.has(t)
-  })
+  return root.children.some(hasUnsupportedBlock)
 }
 
 export function isEmptyLexical(state: unknown): boolean {
@@ -89,7 +155,12 @@ export function lexicalToHtml(state: unknown): string {
       const inner = inlineToHtml(node.children)
       out += inner ? `<p>${inner}</p>` : '<p><br></p>'
     } else if (type === 'heading') {
-      const tag = node.tag === 'h3' ? 'h3' : 'h2'
+      // Уровень сохраняем как есть (h1–h6). Раньше здесь стояло
+      // `node.tag === 'h3' ? 'h3' : 'h2'` — то есть **h4 молча становился h2**:
+      // заголовок менял уровень при каждом сохранении страницы. `blocks/Content`
+      // разрешает h2/h3/h4, `defaultLexical` (projects.description, posts.content) —
+      // весь диапазон h1–h6, так что уровень надо просто не терять.
+      const tag = headingTagOf(node)
       out += `<${tag}>${inlineToHtml(node.children)}</${tag}>`
     } else if (type === 'list') {
       const tag = node.tag === 'ol' || node.listType === 'number' ? 'ol' : 'ul'
@@ -200,7 +271,10 @@ export function htmlToLexical(html: string): { root: LexNode } {
 
   const pushParagraphFromInline = (node: Node) => {
     const inline = serializeInline(node, 0)
-    // Пропускаем абзацы, где только пустой текст
+    // Пустой абзац сохраняем как есть: «пропускать пустые» обещала формулировка
+    // комментария, но код этого не делал — комментарий врал, а менять поведение
+    // (выкидывать пустые абзацы из текста) здесь нечем: при сохранении это
+    // тихо убрало бы отступы, набранные автором.
     children.push(paragraphNode(inline))
   }
 
@@ -215,10 +289,12 @@ export function htmlToLexical(html: string): { root: LexNode } {
     const tag = e.tagName.toLowerCase()
     if (tag === 'p' || tag === 'div') {
       pushParagraphFromInline(e)
-    } else if (tag === 'h1' || tag === 'h2' || tag === 'h3' || tag === 'h4') {
+    } else if (tag === 'h1' || tag === 'h2' || tag === 'h3' || tag === 'h4' || tag === 'h5' || tag === 'h6') {
       children.push({
         type: 'heading',
-        tag: tag === 'h3' || tag === 'h4' ? 'h3' : 'h2',
+        // Уровень — как в HTML (раньше h1→'h2' и h4→'h3', то есть уровень
+        // менялся по дороге; теперь round-trip сохраняет его).
+        tag,
         children: serializeInline(e, 0),
         direction: 'ltr',
         format: '',

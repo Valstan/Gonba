@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server'
 
-import { rateLimit } from '@/server/rate-limit/fixedWindow'
 import {
   buildObjectKey,
   isAllowedMime,
@@ -8,7 +7,7 @@ import {
   presignUpload,
   publicUrl,
 } from '@/server/ugc/s3'
-import { clientIp, UGC_MAX_PHOTO_MB, UGC_MAX_VIDEO_MB } from '@/server/ugc/ugc'
+import { checkUgcRateLimit, UGC_MAX_PHOTO_MB, UGC_MAX_VIDEO_MB } from '@/server/ugc/ugc'
 import { readJsonObject } from '@/utilities/requestBody'
 
 // Выдаёт браузеру presigned PUT-ссылку для прямой загрузки фото/видео в Object Storage,
@@ -23,12 +22,10 @@ const RL_MAX = 30 // запросов на подпись
 const RL_WINDOW_MS = 10 * 60 * 1000 // за 10 минут на IP
 
 export async function POST(req: Request) {
-  const ip = clientIp(req.headers)
-  const { ok, retryAfterMs } = rateLimit(`ugc-sign:${ip}`, RL_MAX, RL_WINDOW_MS)
-  if (!ok) {
-    const mins = Math.max(1, Math.ceil(retryAfterMs / 60_000))
+  const rl = checkUgcRateLimit(req.headers, { key: 'ugc-sign', max: RL_MAX, windowMs: RL_WINDOW_MS })
+  if (!rl.ok) {
     return NextResponse.json(
-      { error: `Слишком много загрузок. Попробуйте через ${mins} мин.` },
+      { error: `Слишком много загрузок. Попробуйте через ${rl.minutes} мин.` },
       { status: 429 },
     )
   }
