@@ -17,9 +17,16 @@
  * Гоньбе запись не нужна — только чтение стен/метаданных.
  */
 
+import { readPositiveIntEnv } from '@/utilities/env'
+
 const GATEWAY_URL = (process.env.SARAFAN_GATEWAY_URL || 'https://3931b3fe50ab.vps.myjino.ru').replace(/\/+$/, '')
 const GATEWAY_KEY = process.env.SARAFAN_GATEWAY_KEY || ''
-const GATEWAY_TIMEOUT_MS = Number(process.env.SARAFAN_GATEWAY_TIMEOUT_MS) || 12000
+// Таймаут шлюза — через канон разбора чисел из env (`utilities/env.ts`). Раньше
+// стояло `Number(process.env.SARAFAN_GATEWAY_TIMEOUT_MS) || 12000`: отрицательное
+// значение (например, `-1`) проходило насквозь, а `AbortSignal.timeout(-1)`
+// отменяет запрос **немедленно** — то есть все чтения VK через шлюз падали бы
+// с ошибкой сети при живом шлюзе.
+const GATEWAY_TIMEOUT_MS = readPositiveIntEnv('SARAFAN_GATEWAY_TIMEOUT_MS', 12000)
 
 /** Задан ли ключ шлюза. Без него VK-чтение невозможно вовсе — см. шапку файла. */
 export function isGatewayConfigured(): boolean {

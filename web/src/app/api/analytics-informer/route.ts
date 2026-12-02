@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server'
 
+import { readYmCounterId } from '@/utilities/analytics'
+
 /**
  * Прокси видимого информера Яндекс.Метрики (D-017: цифра посещаемости в подвале).
  *
@@ -39,7 +41,7 @@ const png = (body: Buffer, contentType: string, maxAge: number) =>
   })
 
 export async function GET(): Promise<NextResponse> {
-  const counterId = Number(process.env.YM_COUNTER_ID) || 0
+  const counterId = readYmCounterId()
   if (!counterId) return png(TRANSPARENT_PNG, 'image/png', 60)
 
   if (cached && Date.now() - cached.at < TTL_MS) {

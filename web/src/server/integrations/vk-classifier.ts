@@ -1,3 +1,5 @@
+import { readPositiveIntEnv } from '@/utilities/env'
+
 export type VkClassifierProject = {
   slug: string
   title: string
@@ -202,7 +204,7 @@ export async function classifyVkPost(args: ClassifyArgs): Promise<VkClassificati
 
   const baseUrl = (process.env.DEEPSEEK_BASE_URL?.trim() || DEFAULT_BASE_URL).replace(/\/+$/, '')
   const model = process.env.VK_CLASSIFIER_MODEL?.trim() || DEFAULT_MODEL
-  const timeoutMs = Number(process.env.VK_CLASSIFIER_TIMEOUT_MS) || DEFAULT_TIMEOUT_MS
+  const timeoutMs = readPositiveIntEnv('VK_CLASSIFIER_TIMEOUT_MS', DEFAULT_TIMEOUT_MS)
   const thinking = resolveThinking()
   const projectSlugs = args.projects.map((project) => project.slug).filter(Boolean)
   const projectSet = new Set(projectSlugs)

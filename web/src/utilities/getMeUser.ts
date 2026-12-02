@@ -2,6 +2,7 @@ import { cookies } from 'next/headers'
 import { redirect } from 'next/navigation'
 
 import type { User } from '../payload-types'
+import { readPositiveIntEnv } from './env'
 import { getClientSideURL } from './getURL'
 
 const getMeUserBaseUrls = () => {
@@ -12,7 +13,11 @@ const getMeUserBaseUrls = () => {
     candidates.push(configuredBase)
   }
 
-  const port = Number(process.env.PORT) || 3000
+  // Порт — через канон разбора чисел из env (`utilities/env.ts`). Раньше стояло
+  // `Number(process.env.PORT) || 3000`: отрицательное значение (например, `-1`)
+  // проходило насквозь, и адрес `http://127.0.0.1:-1` был невалидным — запрос
+  // `/api/users/me` падал, и страница отдавала 500 вместо редиректа гостя.
+  const port = readPositiveIntEnv('PORT', 3000)
   candidates.push(`http://127.0.0.1:${port}`)
 
   return Array.from(new Set(candidates))

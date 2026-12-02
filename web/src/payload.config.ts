@@ -33,14 +33,26 @@ import { plugins } from './plugins'
 import { defaultLexical } from '@/fields/defaultLexical'
 import { translations } from '@payloadcms/translations/all'
 import { getServerSideURL } from './utilities/getURL'
+import { readPositiveIntEnv } from './utilities/env'
 import { hasAnyRole } from './server/auth/roles'
 import { cleanupYandexTrash } from './server/integrations/yandex-disk'
 import { syncAllVkSources } from './server/integrations/vk-auto-sync'
 
 const filename = fileURLToPath(import.meta.url)
 const dirname = path.dirname(filename)
-const TRASH_RETENTION_DAYS = Number(process.env.YANDEX_TRASH_RETENTION_DAYS || 10)
-const TRASH_CLEANUP_INTERVAL_MS = Number(process.env.YANDEX_TRASH_CLEANUP_INTERVAL_MS || 6 * 60 * 60 * 1000)
+// Числа конфигурации — через канон разбора чисел из env (`utilities/env.ts`).
+// Раньше стояло `Number(process.env.X || D)`: мусор в переменной превращался в
+// `NaN` и проходил насквозь. Для этих двух мест отказ был не «не работает», а
+// «работает наоборот»:
+//   - `NaN` в сроке хранения → `cutoff = NaN` → `Date.now() < NaN` всегда false
+//     → корзина Я.Диска **не чистится никогда** (таймер ходит, а удалять нечего);
+//   - `NaN` в интервале → `setInterval(fn, NaN)` → таймер срабатывает **каждую
+//     миллисекунду** (замер: 3 тика за 59 мс) → запросы к Я.Диску пачкой.
+const TRASH_RETENTION_DAYS = readPositiveIntEnv('YANDEX_TRASH_RETENTION_DAYS', 10)
+const TRASH_CLEANUP_INTERVAL_MS = readPositiveIntEnv(
+  'YANDEX_TRASH_CLEANUP_INTERVAL_MS',
+  6 * 60 * 60 * 1000,
+)
 
 export default buildConfig({
   onInit: async (payload) => {

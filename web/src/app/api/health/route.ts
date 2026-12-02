@@ -2,8 +2,16 @@ import configPromise from '@payload-config'
 import { getPayload, type Payload } from 'payload'
 
 import { summarizeVkSyncHealth, type VkSyncHealth } from '@/server/integrations/vk-sync-health'
+import { readPositiveIntEnv } from '@/utilities/env'
 
-const HEALTH_TIMEOUT_MS = Number(process.env.HEALTHCHECK_TIMEOUT_MS || 3000)
+// Таймаут health-check — через канон разбора чисел из env (`utilities/env.ts`).
+// Раньше стояло `Number(process.env.HEALTHCHECK_TIMEOUT_MS || 3000)`: это разбор
+// строки, а не проверка числа. Мусор в переменной давал `NaN`, а `setTimeout`
+// с `NaN` срабатывает через 1 мс (замер: `TimeoutNaNWarning`, «Timeout duration
+// was set to 1») — то есть health-check **успевал отвалиться по таймауту
+// раньше, чем база отвечала**, и прод отдавал 503 при живом проде. Дефолт
+// теперь — при мусоре в env, **и** в лог уходит предупреждение.
+const HEALTH_TIMEOUT_MS = readPositiveIntEnv('HEALTHCHECK_TIMEOUT_MS', 3000)
 
 const withTimeout = async <T>(promise: Promise<T>, timeoutMs: number): Promise<T> => {
   let timer: ReturnType<typeof setTimeout> | undefined

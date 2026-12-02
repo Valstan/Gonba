@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server'
 
+import { readYmCounterId } from '@/utilities/analytics'
+
 /**
  * Клик по информеру в подвале → публичная страница статистики счётчика.
  *
@@ -11,7 +13,7 @@ import { NextResponse } from 'next/server'
 export const dynamic = 'force-dynamic'
 
 export async function GET(request: Request): Promise<NextResponse> {
-  const counterId = Number(process.env.YM_COUNTER_ID) || 0
+  const counterId = readYmCounterId()
   const target = counterId
     ? `https://metrika.yandex.ru/stat/?id=${counterId}&from=informer`
     : new URL('/', request.url).toString()
