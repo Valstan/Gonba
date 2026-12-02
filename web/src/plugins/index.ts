@@ -4,7 +4,7 @@ import { redirectsPlugin } from '@payloadcms/plugin-redirects'
 import { seoPlugin } from '@payloadcms/plugin-seo'
 import { searchPlugin } from '@payloadcms/plugin-search'
 import { Plugin } from 'payload'
-import { revalidateRedirects } from '@/hooks/revalidateRedirects'
+import { revalidateRedirects, revalidateRedirectsDelete } from '@/hooks/revalidateRedirects'
 import { GenerateTitle, GenerateURL } from '@payloadcms/plugin-seo/types'
 import { FixedToolbarFeature, HeadingFeature, lexicalEditor } from '@payloadcms/richtext-lexical'
 import { searchFields } from '@/search/fieldOverrides'
@@ -12,6 +12,7 @@ import { beforeSyncWithSearch } from '@/search/beforeSync'
 
 import { Page, Post } from '@/payload-types'
 import { getServerSideURL } from '@/utilities/getURL'
+import { REDIRECT_TARGET_COLLECTIONS } from '@/utilities/cacheTags'
 import { adminOrEditor } from '@/access/adminOrEditor'
 
 const generateTitle: GenerateTitle<Post | Page> = ({ doc }) => {
@@ -26,7 +27,12 @@ const generateURL: GenerateURL<Post | Page> = ({ doc }) => {
 
 export const plugins: Plugin[] = [
   redirectsPlugin({
-    collections: ['pages', 'posts'],
+    // Коллекции — цели редиректа — из общего модуля (`utilities/cacheTags.ts`).
+    // Тот же список читает общее ядро хуков, когда решает, надо ли сбрасывать
+    // кэш списка редиректов: список кэша хранит **заполненную** связь (снимок
+    // цели), поэтому смена цели — тоже изменение редиректа. Список в двух местах
+    // разъехался бы — и кэш опять замер бы (как карта сайта в #872).
+    collections: [...REDIRECT_TARGET_COLLECTIONS],
     overrides: {
       labels: {
         singular: 'Редирект',
@@ -57,6 +63,10 @@ export const plugins: Plugin[] = [
       },
       hooks: {
         afterChange: [revalidateRedirects],
+        // Удаление редиректа тоже сбрасывает кэш: иначе удалённый адрес
+        // продолжал бы редиректить (кэш без `revalidate` живёт до инвалидации
+        // по тегу — в Next 16 это год).
+        afterDelete: [revalidateRedirectsDelete],
       },
     },
   }),

@@ -85,6 +85,7 @@ CLAUDE.md / GEMINI.md / QWEN.md — тонкие адаптеры к AGENTS.md
 | **UGC** | `web/src/server/ugc/` | комментарии, реакции, жалобы, просмотры, антипрофан | дёргается хуками коллекций `Submissions*` и `ContentReports`; лимиты берёт из `server/rate-limit/` |
 | **SEO и поиск** | `web/src/seo/`, `web/src/search/` | метаданные, JSON-LD, синонимы, переиндексация | `search:beforeSync` → FTS-индекс; `npm run search:reindex` |
 | **Карта сайта (слой)** | `web/src/utilities/siteFacts.cjs`, `web/src/utilities/sitemap.ts` | базовый адрес сайта, список карт и их теги кэша (`.cjs` — читают и рантайм TS, и сборочный конфиг), параметры выборки карты (без молчаливого `limit`) и сборка записей | зовут три маршрута карт (`app/(frontend)/(sitemaps)/*`), `/llms.txt`, хуки ревалидации коллекций и `web/next-sitemap.config.cjs`; **карта = множество опубликованных документов** — тег карты обязан сбрасываться при уходе документа из множества — см. «Хрупкие места» |
+| **Редиректы и теги кэша** | `web/src/utilities/cacheTags.ts`, `web/src/utilities/getRedirects.ts`, `web/src/hooks/revalidateRedirects.ts` | единое место для тегов кэша (`REDIRECTS_CACHE_TAG`, `documentCacheTag`) и для списка «коллекции — цели редиректа»; сам список редиректов кэшируется с тегом и **сроком по времени** | зовут конфиг плагина редиректов (`plugins/index.ts`), общее ядро хуков (`utilities/revalidateHooks.ts`) и `components/PayloadRedirects`; **список редиректов = снимок целей** — смена цели обязана сбрасывать его тег — см. «Хрупкие места» |
 | **Секреты** | `web/src/server/secrets/` | bootstrap из комнаты КАРМАНА, allowlist runtime-секретов | вызывается из `web/src/instrumentation.ts` до старта рантайма |
 | **API** | `web/src/app/api/` | REST: `health`, `media`, `projects`, `ugc`, `bookings`, `analytics-*`, `vk-auto-sync` | вызывается фронтом и внешними таймерами |
 | **Деплой и инфра** | `deploy/`, `scripts/`, `.github/workflows/` | сборка в CI, systemd-юниты, таймеры, ssh-конфиг бокса, provision токена | `ci.yml` → `deploy-prod.yml` (по `workflow_run`) → бокс; таймеры → `/api/vk-auto-sync/trigger` |
@@ -124,6 +125,21 @@ GitHub: push ──► ci.yml (web-quality) ──► workflow_run ──► dep
   удалённый оставался навсегда. Правило: **файл карты и её тег кэша живут рядом**
   (`utilities/siteFacts.cjs` → `SITEMAPS`), и уход документа из опубликованных
   меняет карту при любом правиле `oldPaths`.
+- **Список редиректов — это снимок целей, а не указатель на них.** Кэш редиректов
+  читается с `depth: 1`, то есть хранит **заполненную** связь — снимок slug'а
+  цели. Значит он устаревает не только когда меняют сам редирект, но и когда
+  меняют его цель: переименовали страницу — редирект остался на старом адресе,
+  и посетитель уходил в 404 (молча: ни ошибки, ни предупреждения в логах).
+  Правило: **тег кэша и список целей живут рядом** (`utilities/cacheTags.ts`),
+  сброс тега редиректов — в общем ядре хуков, а у самого кэша есть ещё и **срок
+  по времени** (страховка на случай, если тег забудут сбросить: запись
+  `unstable_cache` без `revalidate` живёт до инвалидации по тегу — в Next 16 это
+  год).
+- **Кэш на диске переживает деплой.** Запись `unstable_cache` лежит в
+  `.next/cache` и переживает `systemctl restart` — то есть переживает и деплой.
+  Значит правка, меняющая смысл записи, обязана менять и **ключ** записи:
+  иначе старая, посчитанная по старым правилам, продолжит отдаваться (здесь
+  это сделано версией ключа `REDIRECTS_CACHE_KEY_VERSION`).
 - **`pagination: false` в Payload НЕ снимает `limit`.** `find` считает
   `limit = args.limit ?? (pagination ? 10 : 0)` — явный `limit` побеждает и уходит в
   SQL как `LIMIT N`. Снимает его только `limit: 0` (или отсутствие `limit` вместе с
@@ -385,6 +401,16 @@ GitHub: push ──► ci.yml (web-quality) ──► workflow_run ──► dep
 - Header global: `unstable_cache` Next.js с тегом `global_header`. Сбрасывается через `revalidateTag` из Payload `afterChange`-хука (`web/src/Header/hooks/revalidateHeader.ts`). **Прямой `UPDATE` в БД** этот хук не дёргает → нужно `systemctl restart gonba`.
 - Главная `/` — `revalidate = 600` (dynamic с ISR).
 - `/projects` — `revalidate = 30` (быстро подхватывает админские правки плашек).
+- **Список редиректов**: `unstable_cache` с тегом `redirects` **и сроком 1 час**
+  (`web/src/utilities/getRedirects.ts`). Тег сбрасывают: хук коллекции `redirects`
+  (на изменение **и** на удаление — `web/src/hooks/revalidateRedirects.ts`) и общее
+  ядро хуков (`web/src/utilities/revalidateHooks.ts`) при изменении **цели**
+  редиректа — список хранит заполненную связь, то есть снимок slug'а цели.
+  Цели — `pages` и `posts` (список в `web/src/utilities/cacheTags.ts`); ключ
+  записи версионирован, чтобы старая запись на диске не пережила деплой.
+- **Кэш документа** (`web/src/utilities/getDocument.ts`): тег `${collection}_${id}`
+  — из `utilities/cacheTags.ts`; сбрасывает общее ядро хуков при изменении
+  документа.
 - **Media файлы** (`/api/media/file/[id]`): `Cache-Control: public, max-age=2592000, immutable` (30 дней в браузере, иммутабельно — потому что URL содержит id). Server-side disk кэш в `MEDIA_CACHE_DIR` чистится TTL-cron'ом (см. секцию Media выше). Никакого `unstable_cache` — endpoint всегда выполняется, но 99% запросов отдают локальный файл, не дёргая Я.Диск.
 
 ## Slash-команды

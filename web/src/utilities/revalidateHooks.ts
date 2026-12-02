@@ -5,6 +5,7 @@ import type {
   TypeWithID,
 } from 'payload'
 
+import { documentCacheTag, isRedirectTarget, REDIRECTS_CACHE_TAG } from './cacheTags'
 import { safeRevalidatePath, safeRevalidateTag } from './safeRevalidate'
 
 /**
@@ -27,6 +28,11 @@ import { safeRevalidatePath, safeRevalidateTag } from './safeRevalidate'
  * Теперь общее ядро одно, а расхождение видно явно — в `oldPaths` каждой коллекции.
  * Поведение (какие пути и теги сбрасываются, когда, и что пишется в лог) сохранено
  * один в один.
+ *
+ * **Кроме путей, ядро держит и правила про кэш** (добавлены в прогоне по промту
+ * КАРМАНА #907): «изменился документ ⇒ устарела его личная запись в кэше» и
+ * «изменилась цель редиректа ⇒ устарел список редиректов». Оба правила общие,
+ * а значит — живут здесь, а не в копиях хуков.
  *
  * Модуль без `server-only` и без node-зависимостей: его тянет `payload.config.ts`,
  * а тот граф исполняется вне Next-сборки (`payload generate:types`, tsx-скрипты).
@@ -59,6 +65,16 @@ export const makeGlobalRevalidateHook = (tag: string, label: string): GlobalAfte
 export type CollectionRevalidateSpec<T extends RevalidatableDoc> = {
   /** Имя коллекции в тексте лога: «post» / «page» / «project». */
   label: string
+  /**
+   * Слаг коллекции в Payload (`posts` / `pages` / `projects`).
+   *
+   * Нужен ядру, чтобы знать, **чьи** записи в кэше устарели:
+   *
+   *   - личный тег документа — `${collection}_${id}` (`utilities/cacheTags.ts`);
+   *   - список редиректов — целью редиректа может быть не всякая коллекция
+   *     (список целей — там же, в `utilities/cacheTags.ts`).
+   */
+  collection: string
   /** Пути документа по slug (у проекта — два: сам проект и его галерея). */
   paths: (slug: string | null | undefined) => string[]
   /**
@@ -84,7 +100,28 @@ export type CollectionRevalidateSpec<T extends RevalidatableDoc> = {
   logOldPaths?: boolean
 }
 
-/** Хук «после изменения»: опубликованный документ → его путь; был опубликован → старый путь. */
+/**
+ * Хук «после изменения»: опубликованный документ → его путь; был опубликован → старый путь.
+ *
+ * **Плюс два правила про кэш, которые раньше нигде не были записаны:**
+ *
+ * 1. **Изменился документ ⇒ устарела его запись в кэше.** Кэш документа
+ *    (`utilities/getDocument.ts`) помечен тегом `${collection}_${id}` и живёт до
+ *    инвалидации по тегу. Сбрасывал его **никто** — то есть запись переживала
+ *    изменение документа (устаревший slug, устаревшее содержимое).
+ * 2. **Изменилась цель редиректа ⇒ устарел список редиректов.** Список редиректов
+ *    в кэше хранит **заполненную** связь (`depth: 1`) — то есть снимок цели.
+ *    Сбрасывал его только сам редирект (хук коллекции `redirects`), поэтому
+ *    переименование страницы оставляло редирект на старом адресе — и посетитель
+ *    уходил в 404. Правило общее («список редиректов — это снимок целей»), а
+ *    список целей живёт в `utilities/cacheTags.ts`.
+ *
+ * Оба правила — про **публичную** правду, поэтому срабатывают, когда документ
+ * виден публике (или был виден). Черновик, который никогда не был опубликован,
+ * публичную часть сайта не меняет — ровно как и карта сайта (она перечисляет
+ * только опубликованные). Плюс это не даёт автосохранению черновиков (у
+ * страниц интервал 100 мс) сбрасывать кэш на каждом нажатии клавиши.
+ */
 export const makeCollectionAfterChangeHook = <T extends RevalidatableDoc>(
   spec: CollectionRevalidateSpec<T>,
 ): CollectionAfterChangeHook<T> => {
@@ -126,13 +163,40 @@ export const makeCollectionAfterChangeHook = <T extends RevalidatableDoc>(
       if (leftPublished && spec.sitemapTag) {
         safeRevalidateTag(spec.sitemapTag)
       }
+
+      // Публичная правда изменилась? Тогда устарели и кэш документа, и список
+      // редиректов (снимок целей).
+      //
+      // «Виден публике (или был)» — тот же признак, по которому карта сайта
+      // перечисляет только опубликованные документы: черновик, который никогда
+      // не был опубликован, публичную часть сайта не меняет.
+      const publiclyVisible =
+        doc._status === 'published' || previousDoc?._status === 'published'
+
+      if (publiclyVisible) {
+        // Изменился документ ⇒ его личная запись в кэше устарела.
+        if (doc?.id !== undefined && doc?.id !== null) {
+          safeRevalidateTag(documentCacheTag(spec.collection, doc.id))
+        }
+
+        // Изменилась цель редиректа ⇒ список редиректов (снимок целей) устарел.
+        if (isRedirectTarget(spec.collection)) {
+          safeRevalidateTag(REDIRECTS_CACHE_TAG)
+        }
+      }
     }
 
     return doc
   }
 }
 
-/** Хук «после удаления»: пути удалённого документа + тег sitemap (если есть). */
+/**
+ * Хук «после удаления»: пути удалённого документа + тег sitemap (если есть).
+ *
+ * Плюс те же два правила про кэш, что и в `afterChange`: удалённый документ —
+ * тоже изменение, поэтому его личный тег кэша и список редиректов устарели.
+ * Для редиректов это особенно важно: удалённая цель ⇒ редирект ведёт в никуда.
+ */
 export const makeCollectionAfterDeleteHook = <T extends RevalidatableDoc>(
   spec: CollectionRevalidateSpec<T>,
 ): CollectionAfterDeleteHook<T> => {
@@ -142,6 +206,18 @@ export const makeCollectionAfterDeleteHook = <T extends RevalidatableDoc>(
         safeRevalidatePath(path)
       }
       if (spec.sitemapTag) safeRevalidateTag(spec.sitemapTag)
+
+      // Удаление — однозначное изменение: документа больше нет. Проверять
+      // «был ли он виден публике» здесь не нужно (удаление редко, а лишняя
+      // инвалидация безвредна), зато не нужно доверять `_status` удалённого
+      // документа — важно лишь, что кэш документа и список редиректов устарели.
+      if (doc?.id !== undefined && doc?.id !== null) {
+        safeRevalidateTag(documentCacheTag(spec.collection, doc.id))
+      }
+
+      if (isRedirectTarget(spec.collection)) {
+        safeRevalidateTag(REDIRECTS_CACHE_TAG)
+      }
     }
 
     return doc

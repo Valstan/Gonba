@@ -62,6 +62,7 @@ describe('глобалы', () => {
 describe('коллекции: опубликованный документ', () => {
   const spec = {
     label: 'post',
+    collection: 'posts',
     paths: (slug: string | null | undefined) => [`/posts/${slug}`],
     sitemapTag: 'posts-sitemap',
     oldPaths: ({ doc, previousDoc }: { doc: Doc; previousDoc: Doc | undefined }) =>
@@ -132,6 +133,7 @@ describe('коллекции: опубликованный документ', ()
 describe('коллекции: правило проектов (смена slug, а не снятие с публикации)', () => {
   const spec = {
     label: 'project',
+    collection: 'projects',
     paths: (slug: string | null | undefined) => (slug ? [`/projects/${slug}`, `/projects/${slug}/gallery`] : []),
     oldPaths: ({ doc, previousDoc }: { doc: Doc; previousDoc: Doc | undefined }) =>
       previousDoc?.slug && previousDoc.slug !== doc.slug ? spec.paths(previousDoc.slug) : null,

@@ -27,6 +27,7 @@ const projectPaths = (slug?: string | null): string[] => {
  */
 const spec: CollectionRevalidateSpec<Project> = {
   label: 'project',
+  collection: 'projects',
   paths: projectPaths,
   /**
    * Тег карты проектов.

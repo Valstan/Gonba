@@ -21,25 +21,40 @@ export const PayloadRedirects: React.FC<Props> = async ({ disableNotFound, url }
       redirect(redirectItem.to.url)
     }
 
-    let redirectUrl: string
+    const reference = redirectItem.to?.reference
 
-    if (typeof redirectItem.to?.reference?.value === 'string') {
-      const collection = redirectItem.to?.reference?.relationTo
-      const id = redirectItem.to?.reference?.value
+    if (reference) {
+      const relationTo = reference.relationTo
+      const value = reference.value
 
-      const document = (await getCachedDocumentByID(collection, id)()) as Page | Post
-      redirectUrl = `${redirectItem.to?.reference?.relationTo !== 'pages' ? `/${redirectItem.to?.reference?.relationTo}` : ''}/${
-        document?.slug
-      }`
-    } else {
-      redirectUrl = `${redirectItem.to?.reference?.relationTo !== 'pages' ? `/${redirectItem.to?.reference?.relationTo}` : ''}/${
-        typeof redirectItem.to?.reference?.value === 'object'
-          ? redirectItem.to?.reference?.value?.slug
-          : ''
-      }`
+      // Адрес цели. Связь приходит **заполненной** (`depth: 1` в
+      // `utilities/getRedirects.ts`), то есть это снимок цели — её slug.
+      let slug: string | null | undefined = null
+      if (typeof value === 'string') {
+        // Строковые id (схема, где id — строка): документ читаем по id.
+        const document = (await getCachedDocumentByID(relationTo, value)()) as Page | Post
+        slug = document?.slug
+      } else if (value && typeof value === 'object') {
+        slug = value.slug
+      }
+
+      /**
+       * **Цель не разрешилась ⇒ редиректить не на что.**
+       *
+       * Раньше адрес собирался строкой (`/` + slug), и при неразрешённой цели
+       * получался **мусорный адрес**: `/undefined` для страницы и `/posts/undefined`
+       * для записи. То есть посетителя уводило на несуществующую страницу вместо
+       * честного 404 на исходном адресе.
+       *
+       * Неразрешённая цель — это не «редкий край», а обычное состояние: цель
+       * удалена, или снята с публикации (для анонимного посетителя черновик
+       * **не заполняется**: `pages`/`posts` читаются как `authenticatedOrPublished`).
+       */
+      if (slug) {
+        const prefix = relationTo !== 'pages' ? `/${relationTo}` : ''
+        redirect(`${prefix}/${slug}`)
+      }
     }
-
-    if (redirectUrl) redirect(redirectUrl)
   }
 
   if (disableNotFound) return null
