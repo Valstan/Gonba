@@ -16,6 +16,7 @@ import { SITEMAPS } from '@/utilities/sitemap'
  */
 const spec: CollectionRevalidateSpec<Post> = {
   label: 'post',
+  collection: 'posts',
   paths: (slug) => [`/posts/${slug}`],
   sitemapTag: SITEMAPS.posts.tag,
   oldPaths: ({ doc, previousDoc }) =>

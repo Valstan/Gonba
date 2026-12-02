@@ -18,6 +18,7 @@ const pagePaths = (slug: string | null | undefined) => [slug === 'home' ? '/' : 
  */
 const spec: CollectionRevalidateSpec<Page> = {
   label: 'page',
+  collection: 'pages',
   paths: pagePaths,
   sitemapTag: SITEMAPS.pages.tag,
   oldPaths: ({ doc, previousDoc }) =>
