@@ -5,6 +5,7 @@ import {
   makeCollectionAfterDeleteHook,
   type CollectionRevalidateSpec,
 } from '@/utilities/revalidateHooks'
+import { SITEMAPS } from '@/utilities/sitemap'
 
 /**
  * Ревалидация записей — общее ядро в `utilities/revalidateHooks.ts`.
@@ -16,7 +17,7 @@ import {
 const spec: CollectionRevalidateSpec<Post> = {
   label: 'post',
   paths: (slug) => [`/posts/${slug}`],
-  sitemapTag: 'posts-sitemap',
+  sitemapTag: SITEMAPS.posts.tag,
   oldPaths: ({ doc, previousDoc }) =>
     previousDoc?._status === 'published' && doc._status !== 'published'
       ? [`/posts/${previousDoc.slug}`]

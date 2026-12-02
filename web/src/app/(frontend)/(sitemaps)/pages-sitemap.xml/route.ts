@@ -3,30 +3,21 @@ import { getPayload } from 'payload'
 import config from '@payload-config'
 import { unstable_cache } from 'next/cache'
 
+import { buildSitemapEntries, getServerSideURL, sitemapFindArgs, SITEMAPS } from '@/utilities/sitemap'
+
+/**
+ * Карта страниц сайта.
+ *
+ * Параметры выборки, адрес и тег кэша — из общего слоя карт (`utilities/
+ * sitemap.ts`); раньше маршрут был третьей копией одних и тех же правил.
+ */
 const getPagesSitemap = unstable_cache(
   async () => {
     const payload = await getPayload({ config })
-    const SITE_URL =
-      process.env.NEXT_PUBLIC_SERVER_URL ||
-      process.env.VERCEL_PROJECT_PRODUCTION_URL ||
-      'https://example.com'
 
     const results = await payload.find({
       collection: 'pages',
-      overrideAccess: false,
-      draft: false,
-      depth: 0,
-      limit: 1000,
-      pagination: false,
-      where: {
-        _status: {
-          equals: 'published',
-        },
-      },
-      select: {
-        slug: true,
-        updatedAt: true,
-      },
+      ...sitemapFindArgs(),
     })
 
     const dateFallback = new Date().toISOString()
@@ -37,27 +28,22 @@ const getPagesSitemap = unstable_cache(
     // `/projects` сюда не входит: он отдаёт 308 на якорь `/#projects`.
     const defaultSitemap = ['/search', '/posts', '/usadba', '/events', '/services', '/shop', '/oblako'].map(
       (path) => ({
-        loc: `${SITE_URL}${path}`,
+        loc: `${getServerSideURL().replace(/\/+$/, '')}${path}`,
         lastmod: dateFallback,
       }),
     )
 
-    const sitemap = results.docs
-      ? results.docs
-          .filter((page) => Boolean(page?.slug))
-          .map((page) => {
-            return {
-              loc: page?.slug === 'home' ? `${SITE_URL}/` : `${SITE_URL}/${page?.slug}`,
-              lastmod: page.updatedAt || dateFallback,
-            }
-          })
-      : []
+    const sitemap = buildSitemapEntries(results.docs, {
+      baseUrl: getServerSideURL(),
+      rootSlug: 'home',
+      fallbackDate: dateFallback,
+    })
 
     return [...defaultSitemap, ...sitemap]
   },
-  ['pages-sitemap'],
+  [SITEMAPS.pages.tag],
   {
-    tags: ['pages-sitemap'],
+    tags: [SITEMAPS.pages.tag],
   },
 )
 
