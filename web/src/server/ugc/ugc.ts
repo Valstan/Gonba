@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 
 import { extractClientIp } from '@/utilities/clientIp'
+import { readPositiveIntEnv } from '@/utilities/env'
 import { hashWithSalt } from '@/utilities/hash'
 import { hasAnyRole } from '@/server/auth/roles'
 
@@ -16,12 +17,24 @@ export type UgcStatus = (typeof UGC_STATUSES)[number]
 
 // Порог авто-скрытия по жалобам. Постмодерация: контент виден сразу, но при накоплении
 // жалоб система прячет до разбора персоналом.
-export const UGC_REPORT_HIDE_THRESHOLD = Number(process.env.UGC_REPORT_HIDE_THRESHOLD) || 3
+//
+// Числа конфигурации — через канон разбора чисел из env (`utilities/env.ts`).
+// Раньше стояло `Number(process.env.X) || D`: `NaN` и `0` отсекались, но
+// **отрицательное, дробное и `Infinity` проходили насквозь**, а для этих четырёх
+// величин «прошло насквозь» — это инверсия правила:
+//   - `UGC_REPORT_HIDE_THRESHOLD = -1` → `totalDocs >= -1` всегда true →
+//     **одна** жалоба авто-скрывает цель (порог 3 → 1);
+//   - `UGC_MAX_PHOTO_MB`/`UGC_MAX_VIDEO_MB = -1` → `maxBytes` отрицательный →
+//     **любой** файл отклоняется (413) — загрузка в ленту мертва;
+//   - `UGC_MAX_FILES = -1` → `extra.length > -2` всегда true → **любая**
+//     публикация с файлами отклоняется (400).
+// Теперь плохое значение → дефолт **и предупреждение в лог**, а не тишина.
+export const UGC_REPORT_HIDE_THRESHOLD = readPositiveIntEnv('UGC_REPORT_HIDE_THRESHOLD', 3)
 
 // Лимиты размера (МБ) — те же, что в endpoint sign-upload. Сервер перепроверяет на
 // создании записи, не доверяя только клиент-валидации.
-export const UGC_MAX_PHOTO_MB = Number(process.env.UGC_MAX_PHOTO_MB) || 12
-export const UGC_MAX_VIDEO_MB = Number(process.env.UGC_MAX_VIDEO_MB) || 100
+export const UGC_MAX_PHOTO_MB = readPositiveIntEnv('UGC_MAX_PHOTO_MB', 12)
+export const UGC_MAX_VIDEO_MB = readPositiveIntEnv('UGC_MAX_VIDEO_MB', 100)
 
 // Длина текстовых полей (дублируется в maxLength полей — здесь для хук-санитайза).
 export const UGC_MAX_AUTHOR = 64
@@ -29,7 +42,7 @@ export const UGC_MAX_CAPTION = 500
 
 // Максимум файлов в одной публикации (пост-в-стиле-ВК: одна подпись — много медиа).
 // Обложка (верхнеуровневые поля) + массив media (≤ UGC_MAX_FILES-1) = ≤ UGC_MAX_FILES.
-export const UGC_MAX_FILES = Number(process.env.UGC_MAX_FILES) || 20
+export const UGC_MAX_FILES = readPositiveIntEnv('UGC_MAX_FILES', 20)
 
 // Ключ объекта, который выдаёт buildObjectKey: media/lenta/<yyyymm>/<uuid>.<ext>.
 // Проверяем формат при создании записи, чтобы аноним не подсунул произвольный путь

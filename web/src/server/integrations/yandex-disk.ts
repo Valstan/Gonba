@@ -1,12 +1,29 @@
 import { createReadStream } from 'fs'
 import path from 'path'
 
+import { readNonNegativeIntEnv, readPositiveIntEnv } from '@/utilities/env'
+
 /** Базовый адрес API Яндекс.Диска. Живёт здесь, а не в каждом клиенте отдельно. */
 export const YANDEX_DISK_API_BASE = 'https://cloud-api.yandex.net/v1/disk'
 const API_BASE = YANDEX_DISK_API_BASE
-const DEFAULT_TIMEOUT_MS = Number(process.env.YANDEX_DISK_TIMEOUT_MS || 15000)
-const DEFAULT_RETRIES = Number(process.env.YANDEX_DISK_RETRIES || 2)
-const DEFAULT_BACKOFF_MS = Number(process.env.YANDEX_DISK_BACKOFF_MS || 400)
+
+// Числа конфигурации — через канон разбора чисел из env (`utilities/env.ts`).
+// Раньше стояло `Number(process.env.X || D)`: это разбор строки, а не проверка
+// числа, и мусор в переменной превращался в `NaN` и проходил насквозь. Для
+// этого клиента отказ был не «не работает», а «работает наоборот»:
+//   - `NaN` в таймауте → `setTimeout(fn, NaN)` срабатывает через 1 мс (замер:
+//     `TimeoutNaNWarning`, «Timeout duration was set to 1») → **все** запросы к
+//     Я.Диску обрываются мгновенно;
+//   - `NaN` в числе повторов → цикл `for (attempt = 0; attempt <= NaN; …)`
+//     не выполняется **ни разу** → запрос не уходит вообще, а наружу уходит
+//     ошибка «request failed — Unknown error» (то есть врёт);
+//   - `NaN` в паузе → пауза 0 мс → повторы идут без интервала.
+//
+// Формы разные и не взаимозаменяемые: число повторов и пауза допускают `0`
+// («без повторов» / «без паузы» — осмысленные значения), таймаут — нет.
+const DEFAULT_TIMEOUT_MS = readPositiveIntEnv('YANDEX_DISK_TIMEOUT_MS', 15000)
+const DEFAULT_RETRIES = readNonNegativeIntEnv('YANDEX_DISK_RETRIES', 2)
+const DEFAULT_BACKOFF_MS = readNonNegativeIntEnv('YANDEX_DISK_BACKOFF_MS', 400)
 
 export class YandexDiskError extends Error {
   status: number

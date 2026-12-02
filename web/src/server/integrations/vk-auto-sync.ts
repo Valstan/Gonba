@@ -3,6 +3,8 @@ import crypto from 'crypto'
 import type { Payload } from 'payload'
 import type { Post, VkAutoSync } from '@/payload-types'
 
+import { readNonNegativeIntEnv } from '@/utilities/env'
+
 import { parseVkCommunityIdentifier } from './vk-auto-sync-resolve'
 import { classifyVkPost } from './vk-classifier'
 import { gatewayCall, isGatewayConfigured } from './vk-gateway'
@@ -11,8 +13,15 @@ import { gatewayCall, isGatewayConfigured } from './vk-gateway'
  * Задержка между запросами к VK API (мс)
  * VK limit: 3 запроса/сек для user tokens, 20 для service
  * Ставим 1000мс — безопасно, 1 запрос в секунду
+ *
+ * Через канон разбора чисел из env (`utilities/env.ts`). Раньше стояло
+ * `Number(process.env.VK_IMPORT_DELAY_MS || 1000)`: мусор в переменной давал
+ * `NaN`, а `setTimeout(fn, NaN)` срабатывает через 1 мс (замер:
+ * `TimeoutNaNWarning`) — то есть пауза **исчезала**, и защита от лимита VK
+ * молча снималась. Форма «неотрицательное целое»: `0` здесь — осмысленное
+ * значение («без паузы», быстрый импорт), запрещать его нельзя.
  */
-const VK_API_DELAY_MS = Number(process.env.VK_IMPORT_DELAY_MS || 1000)
+const VK_API_DELAY_MS = readNonNegativeIntEnv('VK_IMPORT_DELAY_MS', 1000)
 
 
 type VkWallPost = {

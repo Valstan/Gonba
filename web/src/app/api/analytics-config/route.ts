@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server'
 
+import { readYmCounterId } from '@/utilities/analytics'
+
 /**
  * Runtime-конфиг веб-аналитики (директива brain 2026-07-26, условие «выключаемо без деплоя»).
  *
@@ -19,7 +21,7 @@ export const dynamic = 'force-dynamic'
 
 export async function GET(): Promise<NextResponse> {
   return NextResponse.json(
-    { ymCounterId: Number(process.env.YM_COUNTER_ID) || 0 },
+    { ymCounterId: readYmCounterId() },
     { headers: { 'Cache-Control': 'no-store' } },
   )
 }
