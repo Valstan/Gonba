@@ -97,16 +97,28 @@ describe('#872 — адрес сайта выводится по одному п
   const originalServer = process.env.NEXT_PUBLIC_SERVER_URL
   const originalVercel = process.env.VERCEL_PROJECT_PRODUCTION_URL
 
+  /**
+   * Переменные окружения в `src/environment.d.ts` объявлены как обязательные
+   * строки, поэтому `delete process.env.X` не проходит типизацию (TS2790).
+   * `Reflect.deleteProperty` снимает свойство в обход этого ограничения.
+   */
+  const unsetEnv = (key: string) => {
+    Reflect.deleteProperty(process.env, key)
+  }
+
+  const restoreEnv = (key: string, value: string | undefined) => {
+    if (value === undefined) unsetEnv(key)
+    else process.env[key] = value
+  }
+
   beforeEach(() => {
-    delete process.env.NEXT_PUBLIC_SERVER_URL
-    delete process.env.VERCEL_PROJECT_PRODUCTION_URL
+    unsetEnv('NEXT_PUBLIC_SERVER_URL')
+    unsetEnv('VERCEL_PROJECT_PRODUCTION_URL')
   })
 
   afterEach(() => {
-    if (originalServer === undefined) delete process.env.NEXT_PUBLIC_SERVER_URL
-    else process.env.NEXT_PUBLIC_SERVER_URL = originalServer
-    if (originalVercel === undefined) delete process.env.VERCEL_PROJECT_PRODUCTION_URL
-    else process.env.VERCEL_PROJECT_PRODUCTION_URL = originalVercel
+    restoreEnv('NEXT_PUBLIC_SERVER_URL', originalServer)
+    restoreEnv('VERCEL_PROJECT_PRODUCTION_URL', originalVercel)
   })
 
   it('боевой адрес из NEXT_PUBLIC_SERVER_URL — как есть', () => {
