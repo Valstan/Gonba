@@ -9,6 +9,7 @@ import { CollectionArchive } from '@/components/CollectionArchive'
 import type { CardPostData } from '@/components/Card'
 import { Media } from '@/components/Media'
 import type { Media as MediaType } from '@/payload-types'
+import { formatPrice } from '@/utilities/formatPrice'
 import { withRetry } from '@/utilities/withRetry'
 
 type Args = {
@@ -312,9 +313,9 @@ export default async function SectionDetailPage({ params: paramsPromise }: Args)
                           {service.summary}
                         </p>
                       )}
-                      {service.price && (
+                      {formatPrice(service.price, service.currency) && (
                         <p className="mt-2 text-sm font-semibold text-[var(--section-accent)]">
-                          {service.price} {service.currency || '₽'}
+                          {formatPrice(service.price, service.currency)}
                         </p>
                       )}
                     </Link>
@@ -345,9 +346,9 @@ export default async function SectionDetailPage({ params: paramsPromise }: Args)
                       <h3 className="font-medium hover:text-[var(--section-accent)] transition-colors">
                         {product.title}
                       </h3>
-                      {product.price && (
+                      {formatPrice(product.price, product.currency) && (
                         <p className="mt-2 text-sm font-semibold text-[var(--section-accent)]">
-                          {product.price} {product.currency || '₽'}
+                          {formatPrice(product.price, product.currency)}
                         </p>
                       )}
                     </Link>

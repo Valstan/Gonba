@@ -1,5 +1,7 @@
 import type { Access } from 'payload'
 
+import { hasAnyRole } from '../server/auth/roles'
+
 export const adminOnly: Access = ({ req: { user } }) => {
-  return Boolean(user && Array.isArray(user.roles) && user.roles.includes('admin'))
+  return hasAnyRole(user, ['admin'])
 }

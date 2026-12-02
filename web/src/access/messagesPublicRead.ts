@@ -1,5 +1,7 @@
 import type { Access } from 'payload'
 
+import { hasAnyRole } from '../server/auth/roles'
+
 /**
  * Read-доступ к коллекции Messages.
  *
@@ -15,13 +17,12 @@ import type { Access } from 'payload'
  *
  * Поле-уровневый аналог для метаданных (`ipHash`/`userAgent`/`hiddenReason`) —
  * `adminOrEditorField`; этот же документ-уровневый фильтр закрывает само тело.
+ *
+ * Проверка роли — общий механизм `hasAnyRole` (`server/auth/roles.ts`); набор
+ * ролей (admin|editor) — политика этого чтения и не меняется.
  */
 export const messagesPublicRead: Access = ({ req: { user } }) => {
-  if (
-    user &&
-    Array.isArray(user.roles) &&
-    (user.roles.includes('admin') || user.roles.includes('editor'))
-  ) {
+  if (hasAnyRole(user, ['admin', 'editor'])) {
     return true
   }
   return {

@@ -9,6 +9,7 @@ import { Breadcrumbs } from '@/components/Breadcrumbs'
 
 import { Media } from '@/components/Media'
 import { AdminManageActions } from '@/components/AdminOverlay'
+import { formatPrice } from '@/utilities/formatPrice'
 import { withRetry } from '@/utilities/withRetry'
 import { SITE } from '@/seo/site'
 
@@ -68,7 +69,9 @@ export default async function ShopPage() {
                   <h3><Link href={`/shop/${product.slug}`}>{product.title}</Link></h3>
                   {product.summary && <div>{product.summary}</div>}
                   <div className="shop-showcase__footer">
-                    <strong>{product.price} {product.currency}</strong>
+                    {formatPrice(product.price, product.currency) ? (
+                      <strong>{formatPrice(product.price, product.currency)}</strong>
+                    ) : null}
                     <Link href={`/shop/${product.slug}`}>Рассмотреть ↗</Link>
                   </div>
                 </div>

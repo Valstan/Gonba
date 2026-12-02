@@ -3,6 +3,12 @@ import { getPayload } from 'payload'
 
 import { requireAdmin } from '@/server/auth/requireAdmin'
 import { hasAnyRole, VK_IMPORT_QUEUE_ROLES } from '@/server/auth/roles'
+import {
+  matchesVkSlugFamily,
+  vkPostSlug,
+  vkSlugNeedle,
+  vkStableSlug,
+} from '@/server/integrations/vkSlug'
 import { readJsonObject } from '@/utilities/requestBody'
 
 type QueueDoc = {
@@ -15,24 +21,6 @@ type QueueDoc = {
   sourcePostId?: number
   sourceUrl?: string
   heroImage?: { id?: number } | number | null
-}
-
-const translitMap: Record<string, string> = {
-  а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'e', ж: 'zh', з: 'z', и: 'i', й: 'y',
-  к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f',
-  х: 'h', ц: 'ts', ч: 'ch', ш: 'sh', щ: 'sch', ъ: '', ы: 'y', ь: '', э: 'e', ю: 'yu', я: 'ya',
-}
-
-const toSlug = (text: string) => {
-  const base = text
-    .toLowerCase()
-    .split('')
-    .map((char) => translitMap[char] ?? char)
-    .join('')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-
-  return base || `vk-${Date.now()}`
 }
 
 const richTextFromText = (text: string) => ({
@@ -155,12 +143,63 @@ export async function POST(request: Request, context: QueueRouteContext) {
     return Response.json({ error: 'Queue item is not in queued state' }, { status: 409 })
   }
 
+  // Идентичность VK-поста. Без неё нельзя ни построить канонический slug, ни
+  // понять, не опубликован ли этот же VK-пост другим путём (автосинком).
+  // Поля в коллекции обязательные, но проверка всё равно нужна: молчаливый
+  // fallback дал бы slug, по которому пост невозможно потом узнать.
+  const sourceGroupId = Number(queueEntry.sourceGroupId)
+  const sourcePostId = Number(queueEntry.sourcePostId)
+  if (!Number.isFinite(sourceGroupId) || !Number.isFinite(sourcePostId)) {
+    return Response.json({ error: 'Queue entry has no VK identity (sourceGroupId/sourcePostId)' }, { status: 400 })
+  }
+
+  // **Анти-дубль.** Тот же VK-пост мог быть уже опубликован — автосинком или
+  // прошлой ручной публикацией. Раньше проверка сравнивала ТОЧНЫЙ полный slug,
+  // а slug'ы двух путей не совпадали (у автосинка `vk-<group>-<post>-…`, здесь
+  // было `<group>-<post>-…`), поэтому один и тот же пост получал две записи на
+  // сайте. Теперь оба пути пользуются одним семейством ключей, и якорный матч
+  // узнаёт оба формата (включая legacy — посты, опубликованные до 02.12).
+  const existingCandidates = await payload.find({
+    collection: 'posts',
+    overrideAccess: true,
+    depth: 0,
+    pagination: false,
+    select: { slug: true },
+    where: { slug: { like: vkSlugNeedle(sourceGroupId, sourcePostId) } },
+  })
+  const existingDoc = existingCandidates.docs.find((d) =>
+    matchesVkSlugFamily((d as { slug?: string | null }).slug, sourceGroupId, sourcePostId),
+  )
+  if (existingDoc) {
+    // Пост уже на сайте — второй раз его не создаём. Запись очереди привязываем
+    // к существующему посту, чтобы оператор не публиковал её снова.
+    const existingPostId = Number((existingDoc as { id?: number }).id)
+    await payload.update({
+      collection: 'vkImportQueue',
+      id: queueEntry.id,
+      overrideAccess: true,
+      data: {
+        status: 'published',
+        publishedPostId: existingPostId,
+      },
+    })
+    return Response.json({
+      ok: true,
+      duplicate: true,
+      queueId,
+      postId: existingPostId,
+      slug: (existingDoc as { slug?: string | null }).slug ?? vkStableSlug(sourceGroupId, sourcePostId),
+    })
+  }
+
   const categoryId = await ensureCategory(payload, targetSectionSlug)
   if (!Number.isFinite(categoryId)) {
     return Response.json({ error: 'Failed to resolve section category' }, { status: 500 })
   }
 
-  const baseSlug = toSlug(`${queueEntry.sourceGroupId || 'vk'}-${queueEntry.sourcePostId || queueEntry.id}-${queueEntry.title || 'vk-post'}`)
+  // Канонический slug — те же правила, что у автосинка (`server/integrations/vkSlug.ts`).
+  // Счётчик на конце — на случай, если такой slug занят посторонним постом.
+  const baseSlug = vkPostSlug(sourceGroupId, sourcePostId, queueEntry.title || 'vk-post')
   let slug = baseSlug
   let suffix = 1
   while (true) {
@@ -210,5 +249,5 @@ export async function POST(request: Request, context: QueueRouteContext) {
     },
   })
 
-  return Response.json({ ok: true, queueId, postId: post.id })
+  return Response.json({ ok: true, duplicate: false, queueId, postId: post.id, slug })
 }

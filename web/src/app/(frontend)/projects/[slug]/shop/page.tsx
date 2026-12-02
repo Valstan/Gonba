@@ -6,6 +6,7 @@ import { notFound } from 'next/navigation'
 import { Breadcrumbs } from '@/components/Breadcrumbs'
 import { Media } from '@/components/Media'
 import { queryProjectBySlug } from '../../queries'
+import { formatPrice } from '@/utilities/formatPrice'
 import { withRetry } from '@/utilities/withRetry'
 
 export const dynamic = 'force-static'
@@ -74,9 +75,11 @@ export default async function ProjectShopPage({ params: paramsPromise }: Args) {
                 {product.images?.[0]?.image ? <Media resource={product.images[0].image} className="rounded-lg" /> : null}
                 <h2 className="mt-4 text-lg font-medium">{product.title}</h2>
                 {product.summary ? <p className="mt-2 text-sm text-muted-foreground">{product.summary}</p> : null}
-                <p className="mt-2 text-sm text-muted-foreground">
-                  {product.price} {product.currency}
-                </p>
+                {formatPrice(product.price, product.currency) ? (
+                  <p className="mt-2 text-sm text-muted-foreground">
+                    {formatPrice(product.price, product.currency)}
+                  </p>
+                ) : null}
                 <Link href={`/shop/${product.slug}`} className="mt-4 inline-block text-sm text-[var(--project-accent)] hover:underline">
                   Подробнее
                 </Link>
