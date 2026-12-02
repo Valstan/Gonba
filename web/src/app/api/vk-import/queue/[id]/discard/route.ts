@@ -2,15 +2,11 @@ import configPromise from '@payload-config'
 import { getPayload } from 'payload'
 
 import { requireAdmin } from '@/server/auth/requireAdmin'
+import { hasAnyRole, VK_IMPORT_QUEUE_ROLES } from '@/server/auth/roles'
 
 type QueueDoc = {
   id: number
   status: 'queued' | 'published' | 'discarded'
-}
-
-const ensureAdminOnly = (auth: Awaited<ReturnType<typeof requireAdmin>>) => {
-  const roles = Array.isArray(auth?.user?.roles) ? auth.user.roles : []
-  return auth.authorized && roles.includes('admin')
 }
 
 const getQueueEntry = async (payload: Awaited<ReturnType<typeof getPayload>>, id: number) => {
@@ -36,7 +32,9 @@ export async function POST(request: Request, context: QueueRouteContext) {
     return Response.json({ error: auth.message }, { status: auth.status })
   }
 
-  if (!ensureAdminOnly(auth)) {
+  // Гейт «только admin» — общий канон `hasAnyRole` (набор ролей прежний:
+  // локальная копия `ensureAdminOnly` была его дословным близнецом).
+  if (!hasAnyRole(auth.user, VK_IMPORT_QUEUE_ROLES)) {
     return Response.json({ error: 'Forbidden' }, { status: 403 })
   }
 

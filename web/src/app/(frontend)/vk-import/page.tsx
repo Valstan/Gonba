@@ -3,6 +3,7 @@ import { getPayload } from 'payload'
 import React from 'react'
 
 import { getMeUser } from '@/utilities/getMeUser'
+import { hasAnyRole, VK_IMPORT_QUEUE_ROLES } from '@/server/auth/roles'
 import { Breadcrumbs } from '@/components/Breadcrumbs'
 import { VkImportQueueClient } from './page.client'
 import { sections } from '../sections/data'
@@ -55,7 +56,9 @@ const adminOnlyRedirect = `/admin/login?redirect=${encodeURIComponent('/vk-impor
 
 export default async function VkImportQueuePage() {
   const { user } = await getMeUser({ nullUserRedirect: adminOnlyRedirect })
-  const isAdmin = Array.isArray(user?.roles) && user.roles.includes('admin')
+  // Гейт «только admin» — общий канон `hasAnyRole` (тот же набор ролей, что и
+  // у маршрутов очереди; раньше проверка была написана здесь в четвёртой форме).
+  const isAdmin = hasAnyRole(user, VK_IMPORT_QUEUE_ROLES)
 
   if (!isAdmin) {
     return (

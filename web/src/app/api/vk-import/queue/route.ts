@@ -2,6 +2,7 @@ import configPromise from '@payload-config'
 import { getPayload } from 'payload'
 
 import { requireAdmin } from '@/server/auth/requireAdmin'
+import { hasAnyRole, VK_IMPORT_QUEUE_ROLES } from '@/server/auth/roles'
 import { readBoundedInt } from '@/utilities/numbers'
 
 type QueueListResponse = {
@@ -24,8 +25,10 @@ export async function GET(request: Request) {
     return Response.json({ error: auth.message }, { status: auth.status })
   }
 
-  const roles = Array.isArray(auth.user?.roles) ? auth.user.roles : []
-  if (!roles.includes('admin')) {
+  // Гейт «только admin» — общий канон `hasAnyRole` (раньше проверка роли была
+  // написана здесь инлайном, а в соседних маршрутах очереди — ещё в двух
+  // копиях; набор ролей тот же, поведение прежнее).
+  if (!hasAnyRole(auth.user, VK_IMPORT_QUEUE_ROLES)) {
     return Response.json({ error: 'Forbidden' }, { status: 403 })
   }
 

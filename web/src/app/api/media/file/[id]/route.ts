@@ -9,6 +9,7 @@ import { getPayload } from 'payload'
 import { checkRateLimit } from '@/server/rate-limit/fixedWindow'
 import { getDownloadUrl, YandexDiskError } from '@/server/integrations/yandex-disk'
 import { findByIdOrNull } from '@/server/payload/findById'
+import { readPositiveIntEnv } from '@/utilities/env'
 import { getRequestIpHash } from '@/utilities/getRequestIpHash'
 
 /**
@@ -44,8 +45,17 @@ const CACHE_DIR = process.env.MEDIA_CACHE_DIR
   ? path.resolve(process.env.MEDIA_CACHE_DIR)
   : path.resolve(WEB_ROOT, 'public/media-cache')
 
-const RATE_LIMIT_COUNT = Number(process.env.MEDIA_FILE_RATE_LIMIT_COUNT || 240)
-const RATE_LIMIT_WINDOW_MS = Number(process.env.MEDIA_FILE_RATE_LIMIT_WINDOW_MS || 60_000)
+// Числа лимита — через канон `readPositiveIntEnv`: мусорное значение в env
+// (не-число, `0`, отрицательное) НЕ должно молча менять поведение
+// предохранителя. Раньше здесь стояло `Number(process.env.X || 240)`, что давало
+// три разных отказа: `NaN` → сравнение `count >= NaN` всегда false → лимит
+// **никогда** не срабатывал; `0` → `count >= 0` всегда true → после первого
+// запроса **ни один** не проходит (сайт без картинок); окно `0` → корзина
+// истекает мгновенно → лимит не срабатывает никогда. Теперь плохое значение →
+// дефолт + предупреждение в лог. На боевых значениях (240/60000) поведение
+// прежнее.
+const RATE_LIMIT_COUNT = readPositiveIntEnv('MEDIA_FILE_RATE_LIMIT_COUNT', 240)
+const RATE_LIMIT_WINDOW_MS = readPositiveIntEnv('MEDIA_FILE_RATE_LIMIT_WINDOW_MS', 60_000)
 const CACHE_CONTROL = 'public, max-age=2592000, immutable'
 
 type RouteParams = { params: Promise<{ id: string }> }

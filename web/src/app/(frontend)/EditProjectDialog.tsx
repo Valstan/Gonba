@@ -7,6 +7,7 @@ import type { ProjectRecord } from './projects/shared'
 import { Plate } from './projects/PlateCard'
 import { MediaPicker } from '@/components/InlineEdit/MediaPicker.client'
 import { uploadOrReuseMedia } from '@/utilities/mediaUpload'
+import { toFrontendMediaPath } from '@/utilities/mediaPath'
 import {
   Dialog,
   DialogContent,
@@ -36,9 +37,7 @@ function imageUrl(media: unknown): string | null {
   if (!media || typeof media !== 'object') return null
   const doc = media as { url?: string | null }
   if (!doc.url) return null
-  const url = doc.url
-  if (url.startsWith('http') || url.startsWith('//') || url.startsWith('/')) return url
-  return `/media/${url}`
+  return toFrontendMediaPath(doc.url)
 }
 
 function getMediaId(media: unknown): number | string | null {

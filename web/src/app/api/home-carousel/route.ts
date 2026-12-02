@@ -1,6 +1,8 @@
 import configPromise from '@payload-config'
 import { getPayload } from 'payload'
 
+import { toFrontendMediaPath } from '@/utilities/mediaPath'
+
 const CENTER_SLUG = 'gonba'
 const MAX_ORBIT_ITEMS = 12
 
@@ -21,7 +23,7 @@ function toImage(media: unknown) {
   const doc = media as MediaDoc
   if (!doc.url) return null
   const url = String(doc.url).trim()
-  const normalizedUrl = url.startsWith('http') || url.startsWith('/') ? url : `/media/${url}`
+  const normalizedUrl = toFrontendMediaPath(url)
   return { id: String(doc.id ?? ''), url: normalizedUrl, alt: typeof doc.alt === 'string' ? doc.alt : undefined }
 }
 
