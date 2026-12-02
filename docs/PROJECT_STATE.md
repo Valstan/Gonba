@@ -78,8 +78,8 @@ CLAUDE.md / GEMINI.md / QWEN.md — тонкие адаптеры к AGENTS.md
 | **Предохранители (rate-limit)** | `web/src/server/rate-limit/fixedWindow.ts` | единый in-memory fixed-window счётчик запросов; две формы ответа под прежние вызовы (`rateLimit`, `checkRateLimit`) | зовут UGC-хуки, `/api/ugc/*`, `/api/bookings`, медиа-прокси, чат; **без `server-only`** — его тянет `payload.config.ts` |
 | **Доступ (роли и гейты)** | `web/src/server/auth/roles.ts`, `web/src/server/auth/requireAdmin.ts` | единая механика «есть ли у пользователя роль из набора» (`hasAnyRole`) + гейт `requireAdmin` (admin\|manager) | зовут API-маршруты, UGC-ownership, `jobs.access.run` в `payload.config.ts`; **набор ролей остаётся на своём месте** — у каждого гейта своя политика |
 | **Local API (поиск по id)** | `web/src/server/payload/findById.ts` | загрузка документа по id с честным разделением «нет документа» (404) и «сбой хранилища» (500) | зовут `/api/ugc/*`, `/api/media/*`, UGC-хуки (`assertVisibleTarget`) |
-| **Разбор входа** | `web/src/utilities/requestBody.ts`, `numbers.ts`, `dates.ts`, `hash.ts` | разбор тела запроса (`readJsonObject`, `readIntegerId`), нормализация чисел (`readBoundedInt` — с границами, `readFiniteNumber` — «число или ничего») и дат (`readIsoTimestamp`), общий примитив хеша (`hashWithSalt`) | зовут API-маршруты; общий контракт — «край = 400, а не 500», числа не доезжают до SQL как `NaN`/`Infinity`, дата проверяется разбором полей (не `Date.parse`) |
-| **Пути и флаги** | `web/src/utilities/diskPaths.ts`, `booleans.ts` | общий разбор пути Я.Диска (`normalizeDiskPath`, `folderPrefix`, `isPathUnderFolder`, `getParentPath`) и «правдивого» флага (`readBoolean`) | зовут серверные обработчики Я.Диска и админский UI (`YandexDiskManager`); **без `server-only`** — модуль тянет и клиентский бандл |
+| **Разбор входа** | `web/src/utilities/requestBody.ts`, `numbers.ts`, `dates.ts`, `hash.ts`, `env.ts` | разбор тела запроса (`readJsonObject`, `readIntegerId`), нормализация чисел (`readBoundedInt` — с границами, `readFiniteNumber` — «число или ничего») и дат (`readIsoTimestamp`), общий примитив хеша (`hashWithSalt`), числа из окружения (`readPositiveIntEnv` — «положительное целое или дефолт + предупреждение») | зовут API-маршруты; общий контракт — «край = 400, а не 500», числа не доезжают до SQL как `NaN`/`Infinity`, дата проверяется разбором полей (не `Date.parse`), **конфигурация — тоже вход**: число из env проходит проверку, а не `Number()` |
+| **Пути и флаги** | `web/src/utilities/diskPaths.ts`, `booleans.ts`, `mediaPath.ts` | общий разбор пути Я.Диска (`normalizeDiskPath`, `folderPrefix`, `isPathUnderFolder`, `getParentPath`), «правдивого» флага (`readBoolean`) и обратного правила «ложь только когда сказано прямо» (`readBooleanDefaultTrue`), путь к медиа на фронте (`toFrontendMediaPath`) | зовут серверные обработчики Я.Диска, админский UI (`YandexDiskManager`), карточки проектов и карусель; **без `server-only`** — модули тянет и клиентский бандл |
 | **UGC** | `web/src/server/ugc/` | комментарии, реакции, жалобы, просмотры, антипрофан | дёргается хуками коллекций `Submissions*` и `ContentReports`; лимиты берёт из `server/rate-limit/` |
 | **SEO и поиск** | `web/src/seo/`, `web/src/search/` | метаданные, JSON-LD, синонимы, переиндексация | `search:beforeSync` → FTS-индекс; `npm run search:reindex` |
 | **Секреты** | `web/src/server/secrets/` | bootstrap из комнаты КАРМАНА, allowlist runtime-секретов | вызывается из `web/src/instrumentation.ts` до старта рантайма |
@@ -157,6 +157,32 @@ GitHub: push ──► ci.yml (web-quality) ──► workflow_run ──► dep
   `catch` не «дописывает» запись, а **заменяет** журнал пустым: вся история
   исчезает вместе со счётчиком. Проверено 01.12: недоступный шлюз (протухший
   токен — самое частое) обнулял журнал источника целиком.
+- **Конфигурация — тоже вход: число из env проходит проверку, а не `Number()`.**
+  `Number(process.env.X || 240)` — это разбор строки, а не проверка числа, и
+  дальше значение попадает в код, который с «не-числом» ведёт себя как с числом.
+  Проверено 02.12 на лимите медиа-прокси (`MEDIA_FILE_RATE_LIMIT_COUNT`):
+  мусор → `NaN` → сравнение `count >= NaN` всегда false → **предохранитель молча
+  выключен**; `0` → `count >= 0` всегда true → **после первого запроса не
+  проходит ни один** (стена 429 на всей раздаче медиа); окно `0` → корзина
+  истекает мгновенно → лимит не срабатывает никогда. Канон —
+  `utilities/env.ts` (`readPositiveIntEnv`): плохое значение → дефолт **и
+  предупреждение в лог**, а не тишина. Общее правило: **предохранитель, который
+  молча выключается, хуже, чем тот, который честно отказывает.**
+- **У правила разбора бывает больше одной формы — и это не одно и то же.**
+  Разбор флага `readBoolean` («правда только для `true`/`'true'`/`1`/`'1'`) и
+  обратное правило «ложь только для `false`/`0`/`'false'`/`'0'`/`'no'`»
+  (`readBooleanDefaultTrue`) на одном и том же входе давали **противоположные**
+  ответы (`'yes'` → `false` против `true`). Проверено 02.12: правило «что
+  считается флагом» жило в трёх местах. Сводить два правила в одно нельзя —
+  у них разный смысл; но обе формы обязаны жить в `utilities/booleans.ts` и
+  называться явно.
+- **Набор ролей гейта — политика, и он должен быть записан явно.**
+  `requireAdmin` пускает `admin|manager`, а контур очереди VK-импорта сужает это
+  до `admin` (публиковать пост может только admin; manager обслуживает
+  инфраструктуру). Проверено 02.12: это сужение было написано в четырёх местах
+  в трёх формах — и правкой канона его можно было сдвинуть незаметно. Теперь
+  набор записан константой `VK_IMPORT_QUEUE_ROLES` в `server/auth/roles.ts`, а
+  проверка идёт через общий `hasAnyRole`.
 
 ### Маршрут приёма нового промта
 

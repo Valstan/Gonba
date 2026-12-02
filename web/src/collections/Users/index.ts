@@ -2,10 +2,17 @@ import type { CollectionConfig, PayloadRequest } from 'payload'
 
 import { adminOnly } from '../../access/adminOnly'
 import { adminOrSelf } from '../../access/adminOrSelf'
+import { hasAnyRole } from '../../server/auth/roles'
 
-const adminAccess = ({ req }: { req: PayloadRequest }) => {
-  return Boolean(req.user && Array.isArray(req.user.roles) && req.user.roles.includes('admin'))
-}
+/**
+ * Адаптер типа для слота `access.admin`.
+ *
+ * Логика — общий канон `hasAnyRole`. Отдельная функция нужна только потому,
+ * что `access.admin` у Payload ждёт подпись, возвращающую **строго** `boolean`,
+ * а тип `Access` допускает ещё и `Where` (`AccessResult`). Раньше здесь стояла
+ * копия проверки целиком — с тем же результатом, но своей копией правила.
+ */
+const adminAccess = ({ req }: { req: PayloadRequest }) => hasAnyRole(req.user, ['admin'])
 
 export const Users: CollectionConfig = {
   slug: 'users',
@@ -41,8 +48,9 @@ export const Users: CollectionConfig = {
       access: {
         // Роль назначает/снимает только admin. Без этого PATCH /api/users/:id
         // (update: adminOrSelf) позволял пользователю самому поднять себе admin.
-        create: ({ req }) => Boolean(req.user?.roles?.includes('admin')),
-        update: ({ req }) => Boolean(req.user?.roles?.includes('admin')),
+        // Проверка роли — общий канон `hasAnyRole` (поведение прежнее).
+        create: ({ req }) => hasAnyRole(req.user, ['admin']),
+        update: ({ req }) => hasAnyRole(req.user, ['admin']),
       },
     },
   ],

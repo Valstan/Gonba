@@ -29,3 +29,17 @@ export function hasAnyRole(user: unknown, allowed: readonly string[]): boolean {
   if (!Array.isArray(roles)) return false
   return allowed.some((role) => roles.includes(role))
 }
+
+/**
+ * Роли, которым открыт контур очереди VK-импорта (список, публикация, отмена).
+ *
+ * **Это НЕ то же, что `requireAdmin` (`admin|manager`).** `manager` —
+ * инфраструктурная роль (Я.Диск, VK-шлюз), а публиковать пост из VK может
+ * только `admin`. Сужение — намеренное, и оно **остаётся**; здесь оно
+ * записано явно, чтобы гейт читался как политика, а не как «случайно увидели
+ * `roles.includes('admin')` в четырёх местах».
+ *
+ * Набор ролей — политика этого контура, менять его молча нельзя
+ * (постулат «права и доступы не расширяются молча»).
+ */
+export const VK_IMPORT_QUEUE_ROLES = ['admin'] as const

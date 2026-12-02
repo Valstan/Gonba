@@ -6,16 +6,8 @@ import {
   normalizeApiPath,
   YandexDiskError,
 } from '@/server/integrations/yandex-disk'
+import { readBooleanDefaultTrue } from '@/utilities/booleans'
 import { readJsonObject } from '@/utilities/requestBody'
-
-const parseOverwrite = (raw: unknown) => {
-  if (raw === false || raw === 0) return false
-  if (typeof raw === 'string') {
-    const normalized = raw.trim().toLowerCase()
-    if (normalized === 'false' || normalized === '0' || normalized === 'no') return false
-  }
-  return true
-}
 
 export async function handleYadiskUploadPost(request: Request) {
   const auth = await requireAdmin(request)
@@ -30,7 +22,14 @@ export async function handleYadiskUploadPost(request: Request) {
   }
   const targetPath = typeof raw.path === 'string' ? normalizeApiPath(raw.path) : ''
   const filename = typeof raw.filename === 'string' ? raw.filename : ''
-  const overwrite = parseOverwrite(raw.overwrite)
+  // Разбор флага — общий канон `readBooleanDefaultTrue` («ложь только когда
+  // сказано прямо»). Раньше здесь стояла локальная копия `parseOverwrite`:
+  // третья реализация одного и того же правила, причём с контрактом,
+  // ПРОТИВОПОЛОЖНЫМ канону `readBoolean` (на `'yes'` копия давала `true`,
+  // канон — `false`). Набор принимаемых значений и поведение маршрута
+  // **не меняются**: клиент админки шлёт `overwrite: '1' | '0'`, и оба правила
+  // на этих значениях дают одно и то же.
+  const overwrite = readBooleanDefaultTrue(raw.overwrite)
 
   if (!targetPath || !filename) {
     return Response.json({ error: 'Требуются путь и имя файла' }, { status: 400 })

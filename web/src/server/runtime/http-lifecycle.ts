@@ -1,5 +1,7 @@
 import type { Server } from 'node:http'
 
+import { readPositiveIntEnv } from '@/utilities/env'
+
 /**
  * Таймауты HTTP-сервера и graceful shutdown (профилактика G234, письмо brain 2026-08-08).
  *
@@ -33,20 +35,15 @@ import type { Server } from 'node:http'
  * тихо ничего не делает и приложение работает как раньше.
  */
 
-const KEEP_ALIVE_MS = toPositiveInt(process.env.KEEP_ALIVE_TIMEOUT) ?? 65_000
+const KEEP_ALIVE_MS = readPositiveIntEnv('KEEP_ALIVE_TIMEOUT', 65_000)
 const HEADERS_MS = KEEP_ALIVE_MS + 1_000
-const DRAIN_MS = toPositiveInt(process.env.SHUTDOWN_DRAIN_MS) ?? 15_000
+const DRAIN_MS = readPositiveIntEnv('SHUTDOWN_DRAIN_MS', 15_000)
 
 /** Сервер ищем не бесконечно: 10 попыток по 500 мс с запасом покрывают старт. */
 const LOOKUP_ATTEMPTS = 10
 const LOOKUP_DELAY_MS = 500
 
 let installed = false
-
-function toPositiveInt(raw: string | undefined): number | undefined {
-  const value = Number.parseInt(raw ?? '', 10)
-  return Number.isFinite(value) && value > 0 ? value : undefined
-}
 
 /**
  * Проверяем по форме, а не через `instanceof http.Server`: значение-импорт `node:http`

@@ -1,5 +1,7 @@
 import type { ProjectRecord } from '@/app/(frontend)/projects/shared'
 
+import { toFrontendMediaPath } from '@/utilities/mediaPath'
+
 const CURATED_PROJECT_IMAGES: Record<string, string> = {
   gonba: '/projects/gonba-cover.webp',
   'deer-farm': '/projects/deer-farm-cover.webp',
@@ -14,8 +16,7 @@ export function projectMediaUrl(media: unknown): string | null {
   if (!media || typeof media !== 'object') return null
   const url = (media as { url?: string | null }).url
   if (!url) return null
-  if (url.startsWith('/') || url.startsWith('http') || url.startsWith('//')) return url
-  return `/media/${url}`
+  return toFrontendMediaPath(url)
 }
 
 /** Единая узнаваемая обложка проекта для всех переходных карточек сайта. */
