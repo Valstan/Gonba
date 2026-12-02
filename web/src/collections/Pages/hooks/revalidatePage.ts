@@ -5,6 +5,7 @@ import {
   makeCollectionAfterDeleteHook,
   type CollectionRevalidateSpec,
 } from '@/utilities/revalidateHooks'
+import { SITEMAPS } from '@/utilities/sitemap'
 
 /** Путь страницы. Домашняя страница живёт по `/`, остальные — по `/<slug>`. */
 const pagePaths = (slug: string | null | undefined) => [slug === 'home' ? '/' : `/${slug}`]
@@ -18,7 +19,7 @@ const pagePaths = (slug: string | null | undefined) => [slug === 'home' ? '/' : 
 const spec: CollectionRevalidateSpec<Page> = {
   label: 'page',
   paths: pagePaths,
-  sitemapTag: 'pages-sitemap',
+  sitemapTag: SITEMAPS.pages.tag,
   oldPaths: ({ doc, previousDoc }) =>
     previousDoc?._status === 'published' && doc._status !== 'published'
       ? pagePaths(previousDoc.slug)

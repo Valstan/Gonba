@@ -61,7 +61,13 @@ export type CollectionRevalidateSpec<T extends RevalidatableDoc> = {
   label: string
   /** Пути документа по slug (у проекта — два: сам проект и его галерея). */
   paths: (slug: string | null | undefined) => string[]
-  /** Тег sitemap-карты, если коллекция в неё входит (у Projects — нет). */
+  /**
+   * Тег sitemap-карты, если коллекция в неё входит.
+   *
+   * Тег берётся из общего списка карт (`utilities/sitemap.ts` → `SITEMAPS`),
+   * чтобы маршрут карты и хук коллекции не могли разъехаться: у проектов
+   * тег как раз и забыли, и карта замирала после первого запроса.
+   */
   sitemapTag?: string
   /**
    * Старые пути, которые надо сбросить, или `null`, если сбрасывать нечего.
@@ -101,6 +107,24 @@ export const makeCollectionAfterChangeHook = <T extends RevalidatableDoc>(
           safeRevalidatePath(path)
         }
         if (spec.sitemapTag) safeRevalidateTag(spec.sitemapTag)
+      }
+
+      /**
+       * Документ ВЫШЕЛ из опубликованных → набор опубликованных документов
+       * изменился, а значит изменилась и карта сайта (она перечисляет только
+       * опубликованные).
+       *
+       * У Posts/Pages это уже покрыто `oldPaths` (снятие с публикации даёт
+       * старый путь). У Projects — нет: там `oldPaths` только про смену slug,
+       * и проект, снятый с публикации, оставался в карте навсегда (запись в
+       * кэше карты живёт до сброса тега). Правило вынесено сюда, потому что
+       * оно общее: карта — это множество опубликованных документов, и уход
+       * документа из множества меняет карту при любом правиле `oldPaths`.
+       */
+      const leftPublished =
+        previousDoc?._status === 'published' && doc._status !== 'published'
+      if (leftPublished && spec.sitemapTag) {
+        safeRevalidateTag(spec.sitemapTag)
       }
     }
 

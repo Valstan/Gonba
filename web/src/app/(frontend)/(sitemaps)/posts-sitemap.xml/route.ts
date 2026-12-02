@@ -3,48 +3,37 @@ import { getPayload } from 'payload'
 import config from '@payload-config'
 import { unstable_cache } from 'next/cache'
 
+import { buildSitemapEntries, getServerSideURL, sitemapFindArgs, SITEMAPS } from '@/utilities/sitemap'
+
+/**
+ * Карта записей сайта.
+ *
+ * Параметры выборки, адрес и тег кэша берутся из общего слоя карт сайта
+ * (`utilities/sitemap.ts`) — раньше каждый из трёх маршрутов был своей копией,
+ * и копии разошлись: у карты проексов не сбрасывался тег (карта замирала), а
+ * во всех трёх стоял `limit: 1000`, который `pagination: false` не снимает
+ * (хвост молча выпадал из карты).
+ */
 const getPostsSitemap = unstable_cache(
   async () => {
     const payload = await getPayload({ config })
-    const SITE_URL =
-      process.env.NEXT_PUBLIC_SERVER_URL ||
-      process.env.VERCEL_PROJECT_PRODUCTION_URL ||
-      'https://example.com'
 
     const results = await payload.find({
       collection: 'posts',
-      overrideAccess: false,
-      draft: false,
-      depth: 0,
-      limit: 1000,
-      pagination: false,
-      where: {
-        _status: {
-          equals: 'published',
-        },
-      },
-      select: {
-        slug: true,
-        updatedAt: true,
-      },
+      ...sitemapFindArgs(),
     })
 
     const dateFallback = new Date().toISOString()
 
-    const sitemap = results.docs
-      ? results.docs
-          .filter((post) => Boolean(post?.slug))
-          .map((post) => ({
-            loc: `${SITE_URL}/posts/${post?.slug}`,
-            lastmod: post.updatedAt || dateFallback,
-          }))
-      : []
-
-    return sitemap
+    return buildSitemapEntries(results.docs, {
+      baseUrl: getServerSideURL(),
+      pathPrefix: '/posts',
+      fallbackDate: dateFallback,
+    })
   },
-  ['posts-sitemap'],
+  [SITEMAPS.posts.tag],
   {
-    tags: ['posts-sitemap'],
+    tags: [SITEMAPS.posts.tag],
   },
 )
 

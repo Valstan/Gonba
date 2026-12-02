@@ -3,46 +3,40 @@ import { getPayload } from 'payload'
 import config from '@payload-config'
 import { unstable_cache } from 'next/cache'
 
+import { buildSitemapEntries, getServerSideURL, sitemapFindArgs, SITEMAPS } from '@/utilities/sitemap'
+
+/**
+ * Карта проектов сайта.
+ *
+ * **Почему карта замирала.** Кэш этой карты помечен тегом
+ * `projects-sitemap`, и его должен был сбрасывать хук ревалидации проектов —
+ * но тег в хуке не был прописан (у записей и страниц был). Запись в кэше без
+ * `revalidate` живёт до инвалидации по тегу, поэтому после первого запроса
+ * карта переставала меняться: новый проект в неё не попадал, а удалённый или
+ * снятый с публикации — оставался навсегда. Тег теперь общий и один
+ * (`utilities/sitemap.ts` → `SITEMAPS.projects.tag`), и его сбрасывает хук
+ * проектов.
+ */
 const getProjectsSitemap = unstable_cache(
   async () => {
     const payload = await getPayload({ config })
-    const SITE_URL =
-      process.env.NEXT_PUBLIC_SERVER_URL ||
-      process.env.VERCEL_PROJECT_PRODUCTION_URL ||
-      'https://example.com'
 
     const results = await payload.find({
       collection: 'projects',
-      overrideAccess: false,
-      draft: false,
-      depth: 0,
-      limit: 1000,
-      pagination: false,
-      where: {
-        _status: {
-          equals: 'published',
-        },
-      },
-      select: {
-        slug: true,
-        updatedAt: true,
-      },
+      ...sitemapFindArgs(),
     })
 
     const dateFallback = new Date().toISOString()
 
-    return results.docs
-      ? results.docs
-          .filter((project) => Boolean(project?.slug))
-          .map((project) => ({
-            loc: `${SITE_URL}/projects/${project?.slug}`,
-            lastmod: project.updatedAt || dateFallback,
-          }))
-      : []
+    return buildSitemapEntries(results.docs, {
+      baseUrl: getServerSideURL(),
+      pathPrefix: '/projects',
+      fallbackDate: dateFallback,
+    })
   },
-  ['projects-sitemap'],
+  [SITEMAPS.projects.tag],
   {
-    tags: ['projects-sitemap'],
+    tags: [SITEMAPS.projects.tag],
   },
 )
 
