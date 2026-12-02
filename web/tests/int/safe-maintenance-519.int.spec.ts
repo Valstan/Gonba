@@ -129,7 +129,10 @@ const mediaRequest = () =>
   new Request('https://gonba.test/api/media/file/1', { method: 'GET' })
 
 /** Прогнать N запросов к прокси и вернуть коды ответов. */
-const fireMediaRequests = async (GET: (req: Request, ctx: unknown) => Promise<Response>, n: number) => {
+const fireMediaRequests = async (
+  GET: (request: Request, ctx: { params: Promise<{ id: string }> }) => Promise<Response>,
+  n: number,
+) => {
   const statuses: number[] = []
   for (let i = 0; i < n; i += 1) {
     const res = await GET(mediaRequest(), { params: Promise.resolve({ id: '1' }) })
