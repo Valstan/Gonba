@@ -1,9 +1,8 @@
 import config from '@payload-config'
 import { getPayload, type Payload } from 'payload'
 
-import { rateLimit } from '@/server/rate-limit/fixedWindow'
 import { hasAnyRole } from '@/server/auth/roles'
-import { clientIp, CONTENT_STAFF_ROLES, ownerHashFromHeaders } from './ugc'
+import { checkUgcRateLimit, CONTENT_STAFF_ROLES, ownerHashFromHeaders } from './ugc'
 import { visitorFromHeaders } from './visitorSession'
 
 // Серверная обвязка эндпоинтов /api/ugc/* «удалить/править своё».
@@ -61,5 +60,9 @@ export function isOwnerOf(
 
 /** Скромный rate-limit на мутации (delete/edit/unlike) по IP: анти-абьюз эндпоинтов. */
 export function mutateRateOk(headers: Headers): boolean {
-  return rateLimit(`ugc-mutate:${clientIp(headers)}`, 60, 10 * 60 * 1000).ok
+  return checkUgcRateLimit(headers, {
+    key: 'ugc-mutate',
+    max: 60,
+    windowMs: 10 * 60 * 1000,
+  }).ok
 }

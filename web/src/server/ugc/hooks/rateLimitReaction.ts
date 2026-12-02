@@ -2,8 +2,13 @@ import type { CollectionBeforeValidateHook } from 'payload'
 
 import { APIError } from 'payload'
 
-import { rateLimit } from '@/server/rate-limit/fixedWindow'
-import { clientIp, hashIp, isContentStaff, relId } from '../ugc'
+import {
+  clientIp,
+  enforceUgcRateLimit,
+  hashIp,
+  isContentStaff,
+  relId,
+} from '../ugc'
 import { assertVisibleTarget } from './ugcHelpers'
 
 // Лайк публикации (POST /api/submission-reactions). Анонимно, дедуп «один лайк на
@@ -20,11 +25,12 @@ export const rateLimitReaction: CollectionBeforeValidateHook = async ({ data, op
   if (!data || typeof data !== 'object') throw new APIError('Некорректный запрос.', 400)
 
   const ip = clientIp(req.headers)
-  const { ok, retryAfterMs } = rateLimit(`ugc-react:${ip}`, MAX, WINDOW_MS)
-  if (!ok) {
-    const mins = Math.max(1, Math.ceil(retryAfterMs / 60_000))
-    throw new APIError(`Слишком много действий. Попробуйте ещё раз через ${mins} мин.`, 429)
-  }
+  enforceUgcRateLimit(req.headers, {
+    key: 'ugc-react',
+    max: MAX,
+    windowMs: WINDOW_MS,
+    subject: 'действий',
+  })
 
   const submissionId = relId(data.submission)
   if (!submissionId) throw new APIError('Не указана публикация.', 400)

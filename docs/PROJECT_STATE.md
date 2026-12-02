@@ -80,6 +80,7 @@ CLAUDE.md / GEMINI.md / QWEN.md — тонкие адаптеры к AGENTS.md
 | **Local API (поиск по id)** | `web/src/server/payload/findById.ts` | загрузка документа по id с честным разделением «нет документа» (404) и «сбой хранилища» (500) | зовут `/api/ugc/*`, `/api/media/*`, UGC-хуки (`assertVisibleTarget`) |
 | **Разбор входа** | `web/src/utilities/requestBody.ts`, `numbers.ts`, `dates.ts`, `hash.ts`, `env.ts`, `analytics.ts` | разбор тела запроса (`readJsonObject`, `readIntegerId`), нормализация чисел (`readBoundedInt` — с границами, `readFiniteNumber` — «число или ничего») и дат (`readIsoTimestamp`), общий примитив хеша (`hashWithSalt`), числа из окружения (`readPositiveIntEnv` — «положительное целое или дефолт + предупреждение»; `readNonNegativeIntEnv` — та же форма для мест, где `0` осмыслен), счётчик Метрики (`readYmCounterId` — правило в одном месте) | зовут API-маршруты; общий контракт — «край = 400, а не 500», числа не доезжают до SQL как `NaN`/`Infinity`, дата проверяется разбором полей (не `Date.parse`), **конфигурация — тоже вход**: число из env проходит проверку, а не `Number()` |
 | **Пути и флаги** | `web/src/utilities/diskPaths.ts`, `booleans.ts`, `mediaPath.ts` | общий разбор пути Я.Диска (`normalizeDiskPath`, `folderPrefix`, `isPathUnderFolder`, `getParentPath`), «правдивого» флага (`readBoolean`) и обратного правила «ложь только когда сказано прямо» (`readBooleanDefaultTrue`), путь к медиа на фронте (`toFrontendMediaPath`) | зовут серверные обработчики Я.Диска, админский UI (`YandexDiskManager`), карточки проектов и карусель; **без `server-only`** — модули тянет и клиентский бандл |
+| **Inline-редактор (lite rich-text)** | `web/src/components/InlineEdit/lexical-lite.ts` | конвертер Lexical ↔ HTML для правки текста прямо на сайте + проверка «потянуть ли этот контент» (`hasUnsupportedNodes`, рекурсивная) | зовут `PageEditor` / `PostEditor` / `ProjectDetailEditor`; **граница с потерями**: контент, который конвертер не умеет отдать без потерь, в онсайт-редактор не пускают (правка в /admin) — см. «Хрупкие места» |
 | **UGC** | `web/src/server/ugc/` | комментарии, реакции, жалобы, просмотры, антипрофан | дёргается хуками коллекций `Submissions*` и `ContentReports`; лимиты берёт из `server/rate-limit/` |
 | **SEO и поиск** | `web/src/seo/`, `web/src/search/` | метаданные, JSON-LD, синонимы, переиндексация | `search:beforeSync` → FTS-индекс; `npm run search:reindex` |
 | **Секреты** | `web/src/server/secrets/` | bootstrap из комнаты КАРМАНА, allowlist runtime-секретов | вызывается из `web/src/instrumentation.ts` до старта рантайма |
@@ -198,6 +199,23 @@ GitHub: push ──► ci.yml (web-quality) ──► workflow_run ──► dep
   в трёх формах — и правкой канона его можно было сдвинуть незаметно. Теперь
   набор записан константой `VK_IMPORT_QUEUE_ROLES` в `server/auth/roles.ts`, а
   проверка идёт через общий `hasAnyRole`.
+- **Лёгкий rich-text — это граница с потерями, и «сможет отдать» ≠ «сможет
+  принять».** Онсайт-редактор (`components/InlineEdit/lexical-lite.ts`) держит
+  контент в Lexical, отдаёт его в HTML и принимает обратно. Проверка «потянуть
+  ли этот текст» (`hasUnsupportedNodes`) обязана быть **рекурсивной и по типам
+  узлов**, а не «по верхнему уровню»: `upload`-узел **внутри абзаца** (картинка
+  в тексте) — это тоже узел, и раньше он считался поддерживаемым, а
+  `inlineToHtml` его **молча выбрасывал** ⇒ **картинка исчезала с сайта при
+  сохранении** страницы/поста/проекта. Проверено 02.12 (#872). Общее правило:
+  **конвертер, который не умеет отдать узел, обязан refuse'ить контент целиком**
+  (правка идёт в /admin) — ровно тот fail-safe, который модуль и обещал. Иначе
+  «мы не теряем сложный контент» — это обещание без проверки.
+- **Уровень заголовка — часть содержимого, а не украшение.** В том же конвертере
+  `node.tag === 'h3' ? 'h3' : 'h2'` превращал h4 в h2 **при каждом сохранении**
+  (`blocks/Content` разрешает h2/h3/h4, `defaultLexical` — весь h1–h6). Общее
+  правило: **round-trip через редактор не имеет права менять содержимое** —
+  ни текст, ни форматирование, ни уровень заголовка; что конвертер не умеет
+  отдать без потерь — отказ, а не «приведём к чему умеем».
 
 ### Маршрут приёма нового промта
 

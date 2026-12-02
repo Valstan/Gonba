@@ -122,7 +122,7 @@ export const DEFAULT_DRAWER_GROUPS: DrawerGroup[] = [
     modifier: 'shop',
     heading: '· Лавка ·',
     items: [
-      { href: '/projects/vyatskiy-sbor', title: 'Вятскiй сборъ', subtitle: 'травы, иван-чай, мёд' },
+      { href: '/projects/vyatskiy-sbor', title: 'Вятский сборъ', subtitle: 'травы, иван-чай, мёд' },
     ],
   },
 ]

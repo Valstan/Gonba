@@ -30,7 +30,7 @@ export const contact: (args: ContactArgs) => RequiredDataFromCollectionSlug<'pag
       url: 'https://vk.com/club229392127',
     },
     {
-      title: 'Вятскiй сборъ',
+      title: 'Вятский сборъ',
       description: 'Локальные продукты и сборы.',
       url: 'https://vk.com/club229001043',
     },

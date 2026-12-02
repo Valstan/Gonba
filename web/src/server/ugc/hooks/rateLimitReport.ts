@@ -2,8 +2,14 @@ import type { CollectionBeforeValidateHook } from 'payload'
 
 import { APIError } from 'payload'
 
-import { rateLimit } from '@/server/rate-limit/fixedWindow'
-import { clampText, clientIp, hashIp, isContentStaff, UGC_REPORT_TARGETS } from '../ugc'
+import {
+  clampText,
+  clientIp,
+  enforceUgcRateLimit,
+  hashIp,
+  isContentStaff,
+  UGC_REPORT_TARGETS,
+} from '../ugc'
 import { assertVisibleTarget } from './ugcHelpers'
 
 // Жалоба на публикацию/комментарий (POST /api/content-reports). Анонимно. Хук:
@@ -23,11 +29,12 @@ export const rateLimitReport: CollectionBeforeValidateHook = async ({ data, oper
   if (!data || typeof data !== 'object') throw new APIError('Некорректный запрос.', 400)
 
   const ip = clientIp(req.headers)
-  const { ok, retryAfterMs } = rateLimit(`ugc-report:${ip}`, MAX, WINDOW_MS)
-  if (!ok) {
-    const mins = Math.max(1, Math.ceil(retryAfterMs / 60_000))
-    throw new APIError(`Слишком много жалоб. Попробуйте ещё раз через ${mins} мин.`, 429)
-  }
+  enforceUgcRateLimit(req.headers, {
+    key: 'ugc-report',
+    max: MAX,
+    windowMs: WINDOW_MS,
+    subject: 'жалоб',
+  })
 
   const targetType = data.targetType
   if (targetType !== 'submission' && targetType !== 'comment') {
