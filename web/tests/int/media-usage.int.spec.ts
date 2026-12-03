@@ -10,6 +10,7 @@ const usage = (over: Partial<MediaUsageResult['usages'][number]> = {}) => ({
   isGlobal: false,
   docId: 26,
   title: 'Привет',
+  slug: null,
   fields: ['Обложка'],
   adminUrl: null,
   frontendUrl: null,
@@ -61,30 +62,37 @@ describe('buildUsageQuery', () => {
   const sql = buildUsageQuery()
 
   it('один SELECT на источник (main + версионные), склеены через UNION ALL', () => {
-    const selects = sql.match(/\bSELECT\b/g) ?? []
+    // Считаем SELECT'ы в начале строки: внутри предиката richtext есть свой
+    // `SELECT 1 FROM jsonb_path_query(...)` — это часть одного источника.
+    const selects = sql.match(/^SELECT /gm) ?? []
     expect(selects.length).toBe(ALL_MEDIA_SOURCES.length)
     const unions = sql.match(/UNION ALL/g) ?? []
     expect(unions.length).toBe(ALL_MEDIA_SOURCES.length - 1)
   })
 
   it('единственный bind-параметр — $1 (нет конкатенации пользовательского ввода)', () => {
-    // Все $N в запросе должны быть либо $1 (media id), либо $mid (jsonpath-переменная).
+    // Все $N в запросе — это $1: массив id медиа (`int[]`). Никакие другие
+    // параметры в SQL не подставляются: пользовательский ввод не склеивается
+    // с текстом запроса.
     const params = sql.match(/\$\w+/g) ?? []
-    for (const p of params) expect(['$1', '$mid']).toContain(p)
+    for (const p of params) expect(['$1']).toContain(p)
     expect(params.some((p) => p === '$1')).toBe(true)
   })
 
-  it('FK-источники матчат по колонке = $1', () => {
+  it('FK-источники матчат по колонке на набор id (= ANY($1::int[]))', () => {
     for (const src of ALL_MEDIA_SOURCES.filter((s) => s.match === 'fk')) {
-      expect(sql).toContain(`t.${src.col} = $1`)
+      expect(sql).toContain(`t.${src.col} = ANY($1::int[])`)
     }
   })
 
   it('richtext-источники сканируют jsonb рекурсивным upload-предикатом', () => {
     for (const src of ALL_MEDIA_SOURCES.filter((s) => s.match === 'richtext')) {
-      expect(sql).toContain(`jsonb_path_exists(t.${src.col},`)
+      expect(sql).toContain(`jsonb_path_query(t.${src.col},`)
     }
-    expect(sql).toContain('@.type == "upload" && @.relationTo == "media" && @.value == $mid')
+    expect(sql).toContain('@.type == "upload" && @.relationTo == "media"')
+    // Сверка id — текстом, без приведения к int: не-numeric значение внутри
+    // узла не должно ронять запрос.
+    expect(sql).toContain(`node->>'value' = ANY(SELECT unnest($1::int[])::text)`)
   })
 
   it('обычные hops:2 строят JOIN через via с резолвом doc id из v._parent_id', () => {
@@ -95,7 +103,7 @@ describe('buildUsageQuery', () => {
 
   it('версионные источники: считают latest и резолвят doc через parent_id', () => {
     // hops:0 — сама _<coll>_v несёт latest/parent_id.
-    expect(sql).toContain('FROM _posts_v t WHERE t.latest IS TRUE AND t.parent_id IS NOT NULL AND t.version_hero_image_id = $1')
+    expect(sql).toContain('FROM _posts_v t WHERE t.latest IS TRUE AND t.parent_id IS NOT NULL AND t.version_hero_image_id = ANY($1::int[])')
     // hops:1 — массив на доке джойнит _<coll>_v как vv, latest на vv.
     expect(sql).toContain('JOIN _projects_v vv ON t._parent_id = vv.id WHERE vv.latest IS TRUE AND vv.parent_id IS NOT NULL')
     // hops:2 — блок-айтемы джойнят via, затем _<coll>_v как vv.
@@ -104,7 +112,7 @@ describe('buildUsageQuery', () => {
     expect(sql).toContain('t.parent_id::int AS doc_id')
     expect(sql).toContain('vv.parent_id::int AS doc_id')
     // версионный richtext тоже сканируется в jsonb (version_-колонка).
-    expect(sql).toContain('jsonb_path_exists(t.version_content,')
+    expect(sql).toContain('jsonb_path_query(t.version_content,')
   })
 
   it('кириллические подписи полей экранированы как SQL-литералы', () => {
