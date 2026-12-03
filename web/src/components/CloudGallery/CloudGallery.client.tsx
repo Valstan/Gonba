@@ -2,6 +2,8 @@
 
 import React, { useCallback, useEffect, useState } from 'react'
 
+import { mediaProxyUrl } from '@/utilities/mediaPath'
+
 export type CloudImage = {
   id: string
   url: string
@@ -59,7 +61,7 @@ export const CloudGallery: React.FC<Props> = ({ initialItems, totalDocs, perPage
       const more: CloudImage[] = (data.docs || [])
         .map((d) => ({
           id: String(d.id),
-          url: d.url || `/api/media/file/${d.id}`,
+          url: d.url || mediaProxyUrl(d.id),
           alt: d.alt || '',
           width: d.width ?? null,
           height: d.height ?? null,

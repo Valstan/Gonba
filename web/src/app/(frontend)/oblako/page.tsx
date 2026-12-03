@@ -4,6 +4,7 @@ import { getPayload } from 'payload'
 
 import { Breadcrumbs } from '@/components/Breadcrumbs'
 import { CloudGallery, type CloudImage } from '@/components/CloudGallery/CloudGallery.client'
+import { mediaProxyUrl } from '@/utilities/mediaPath'
 import { withRetry } from '@/utilities/withRetry'
 
 export const dynamic = 'force-static'
@@ -40,7 +41,7 @@ export default async function CloudPage() {
   const initialItems: CloudImage[] = result.docs
     .map((doc) => ({
       id: String(doc.id),
-      url: doc.url || `/api/media/file/${doc.id}`,
+      url: doc.url || mediaProxyUrl(doc.id),
       alt: doc.alt || '',
       width: doc.width ?? null,
       height: doc.height ?? null,

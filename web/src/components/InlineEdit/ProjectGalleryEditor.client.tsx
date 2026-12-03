@@ -13,8 +13,8 @@ import {
 } from '@/components/ui/dialog'
 import { useAdminMode } from '@/providers/AdminMode'
 import { InlineImage } from './InlineImage.client'
+import { mediaCaptionOf, mediaIdOf, mediaPreviewUrl, type RawMedia } from './mediaValue'
 
-type RawMedia = number | string | { id?: number | string } | null | undefined
 type RawGalleryItem = { id?: number | string; image?: RawMedia; caption?: unknown; [k: string]: unknown }
 
 // Строка галереи в state: image (required) + caption. rawIndex — индекс в
@@ -29,19 +29,6 @@ type GalleryRow = {
 
 let uidCounter = 0
 const nextUid = () => `pgp-${(uidCounter += 1)}`
-
-function mediaIdOf(v: RawMedia): number | string | null {
-  if (v == null) return null
-  if (typeof v === 'object') return v.id ?? null
-  return v
-}
-// Канонический путь раздачи media (Media.afterRead: doc.url = /api/media/file/{id}).
-function previewFor(id: number | string | null): string | null {
-  return id == null ? null : `/api/media/file/${id}`
-}
-function captionOf(v: unknown): string {
-  return typeof v === 'string' ? v : ''
-}
 
 /**
  * Кнопка «Редактировать фотографии» (видна редактору при логине) + модалка
@@ -83,7 +70,7 @@ export const ProjectGalleryEditor: React.FC<{ id: number | string }> = ({ id }) 
       setItems(
         gallery.map((it, ii) => {
           const mid = mediaIdOf(it?.image)
-          return { uid: nextUid(), rawIndex: ii, mediaId: mid, previewUrl: previewFor(mid), caption: captionOf(it?.caption) }
+          return { uid: nextUid(), rawIndex: ii, mediaId: mid, previewUrl: mediaPreviewUrl(mid), caption: mediaCaptionOf(it?.caption) }
         }),
       )
     } catch (e) {

@@ -15,9 +15,9 @@ import { useAdminMode } from '@/providers/AdminMode'
 import { InlineImage } from './InlineImage.client'
 import { LiteRichTextEditor } from './LiteRichTextEditor.client'
 import { hasUnsupportedNodes, htmlToLexical, lexicalToHtml } from './lexical-lite'
+import { mediaCaptionOf, mediaIdOf, mediaPreviewUrl, type RawMedia } from './mediaValue'
 
 type RawColumn = { richText?: unknown; [k: string]: unknown }
-type RawMedia = number | string | { id?: number | string } | null | undefined
 type RawArrayItem = { media?: RawMedia; image?: RawMedia; caption?: unknown; [k: string]: unknown }
 type RawBlock = {
   blockType?: string
@@ -56,26 +56,6 @@ type ImageBlock = {
 // Стабильные ключи React для добавляемых элементов (без зависимости от индекса).
 let uidCounter = 0
 const nextUid = () => `img-${(uidCounter += 1)}`
-
-/** Достаёт id media-связи независимо от depth (id или объект {id}). */
-function mediaIdOf(v: RawMedia): number | string | null {
-  if (v == null) return null
-  if (typeof v === 'object') return v.id ?? null
-  return v
-}
-
-/**
- * URL превью по id — это канонический путь раздачи media (см. afterRead-хук
- * Media: doc.url = /api/media/file/{id}). Поэтому превью совпадает с тем, что
- * реально рендерится на странице, и не нужен доп. запрос за url при depth=0.
- */
-function previewFor(id: number | string | null): string | null {
-  return id == null ? null : `/api/media/file/${id}`
-}
-
-function captionOf(v: unknown): string {
-  return typeof v === 'string' ? v : ''
-}
 
 /**
  * Кнопка «Редактировать страницу» (видна редактору при логине) + модалка правки
@@ -139,7 +119,7 @@ export const PageEditor: React.FC<{ id: number | string; title: string }> = ({ i
       const heroType = page.hero?.type
       if (page.hero && (heroType === 'highImpact' || heroType === 'mediumImpact')) {
         const heroId = mediaIdOf(page.hero.media)
-        setHero({ mediaId: heroId, previewUrl: previewFor(heroId) })
+        setHero({ mediaId: heroId, previewUrl: mediaPreviewUrl(heroId) })
       } else {
         setHero(null)
       }
@@ -158,7 +138,7 @@ export const PageEditor: React.FC<{ id: number | string; title: string }> = ({ i
             minRows: 1,
             items: block.items.map((item, ii) => {
               const mid = mediaIdOf(item?.media)
-              return { uid: nextUid(), rawIndex: ii, mediaId: mid, previewUrl: previewFor(mid), caption: captionOf(item?.caption) }
+              return { uid: nextUid(), rawIndex: ii, mediaId: mid, previewUrl: mediaPreviewUrl(mid), caption: mediaCaptionOf(item?.caption) }
             }),
           })
         } else if (block?.blockType === 'gallery' && Array.isArray(block.items)) {
@@ -172,7 +152,7 @@ export const PageEditor: React.FC<{ id: number | string; title: string }> = ({ i
             minRows: 1,
             items: block.items.map((item, ii) => {
               const mid = mediaIdOf(item?.image)
-              return { uid: nextUid(), rawIndex: ii, mediaId: mid, previewUrl: previewFor(mid), caption: captionOf(item?.caption) }
+              return { uid: nextUid(), rawIndex: ii, mediaId: mid, previewUrl: mediaPreviewUrl(mid), caption: mediaCaptionOf(item?.caption) }
             }),
           })
         }

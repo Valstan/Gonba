@@ -6,14 +6,10 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { Label } from '@/components/ui/label'
+import { mergeMessages, type ChatMessage } from './mergeMessages'
 import { MessageBubble } from './MessageBubble'
 
-export type ChatMessage = {
-  id: number
-  authorName: string
-  body: string
-  createdAt: string
-}
+export type { ChatMessage }
 
 type Props = {
   projectSlug: string
@@ -36,6 +32,23 @@ export const ChatBoard: React.FC<Props> = ({ projectSlug, initialMessages, place
   const [newIds, setNewIds] = useState<Set<number>>(new Set())
   const listRef = useRef<HTMLDivElement | null>(null)
   const stuckAtBottomRef = useRef(true)
+  // Список сообщений для зеркала: нужен, чтобы считать «новые» сообщения
+  // ВНЕ апдейтера состояния (редьюсер React обязан быть чистым).
+  const messagesRef = useRef<ChatMessage[]>(initialMessages)
+  // Таймеры снятия подсветки «новое»: их снимаем при размонтировании.
+  const highlightTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set())
+
+  useEffect(() => {
+    messagesRef.current = messages
+  }, [messages])
+
+  useEffect(() => {
+    const timers = highlightTimersRef.current
+    return () => {
+      for (const timer of timers) clearTimeout(timer)
+      timers.clear()
+    }
+  }, [])
 
   const lastTimestamp = useMemo(() => {
     return messages.length > 0 ? messages[messages.length - 1].createdAt : null
@@ -88,33 +101,28 @@ export const ChatBoard: React.FC<Props> = ({ projectSlug, initialMessages, place
         if (res.ok) {
           const data = (await res.json()) as { messages?: ChatMessage[] }
           if (data.messages && data.messages.length > 0 && !cancelled) {
-            setMessages((prev) => {
-              const seen = new Set(prev.map((m) => m.id))
-              const merged = [...prev]
-              const arrivedIds = new Set<number>()
-              for (const msg of data.messages!) {
-                if (!seen.has(msg.id)) {
-                  merged.push(msg)
-                  arrivedIds.add(msg.id)
-                }
-              }
-              if (arrivedIds.size > 0) {
+            // Слияние считаем ДО обновления состояния: апдейтер React обязан
+            // быть чистым, а раньше в нём стояли setState и setTimeout.
+            const { merged, arrivedIds } = mergeMessages(messagesRef.current, data.messages)
+            setMessages(merged)
+            if (arrivedIds.length > 0) {
+              setNewIds((curr) => {
+                const next = new Set(curr)
+                for (const id of arrivedIds) next.add(id)
+                return next
+              })
+              // Снимаем подсветку через 3 сек. Таймеры копим и снимаем все
+              // при размонтировании (раньше они оставались висеть).
+              const highlightTimer = setTimeout(() => {
+                highlightTimersRef.current.delete(highlightTimer)
                 setNewIds((curr) => {
                   const next = new Set(curr)
-                  for (const id of arrivedIds) next.add(id)
+                  for (const id of arrivedIds) next.delete(id)
                   return next
                 })
-                // Снимаем подсветку через 3 сек.
-                setTimeout(() => {
-                  setNewIds((curr) => {
-                    const next = new Set(curr)
-                    for (const id of arrivedIds) next.delete(id)
-                    return next
-                  })
-                }, 3000)
-              }
-              return merged
-            })
+              }, 3000)
+              highlightTimersRef.current.add(highlightTimer)
+            }
           }
         }
       } catch {

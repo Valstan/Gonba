@@ -2,6 +2,8 @@
 
 import React, { useEffect, useRef, useState } from 'react'
 
+import { startSidebarResize as startSidebarResizeCore } from './sidebarResize'
+
 export type ViewMode = 'table' | 'list' | 'preview'
 export type PreviewSize = 'sm' | 'md' | 'lg'
 export type SortField = 'name' | 'created' | 'size' | 'type'
@@ -17,6 +19,9 @@ export const useYadiskLayoutControls = () => {
   const [sidebarWidth, setSidebarWidth] = useState(300)
 
   const sidebarWidthRef = useRef(sidebarWidth)
+  // Сниматель текущего перетаскивания (см. startSidebarResize): без него
+  // незавершенный drag оставляет висеть слушатели и курсор 'col-resize'.
+  const resizeCleanupRef = useRef<(() => void) | null>(null)
 
   useEffect(() => {
     sidebarWidthRef.current = sidebarWidth
@@ -65,29 +70,42 @@ export const useYadiskLayoutControls = () => {
     window.localStorage.setItem('yadisk:sort-direction', sortDirection)
   }, [sortDirection])
 
+  // Размонтирование во время перетаскивания: снимаем слушатели и возвращаем
+  // курсор/выделение. Раньше они оставались висеть (см. startSidebarResize).
+  useEffect(() => {
+    return () => {
+      resizeCleanupRef.current?.()
+    }
+  }, [])
+
   const startSidebarResize = (event: React.MouseEvent<HTMLDivElement>) => {
     if (window.innerWidth < 980) return
     event.preventDefault()
-    const startX = event.clientX
-    const startWidth = sidebarWidthRef.current
-    document.body.style.cursor = 'col-resize'
-    document.body.style.userSelect = 'none'
+    // Незавершенное перетаскивание (например, прошлое окно закрылось до
+    // mouseup) закрываем сразу: иначе останется висеть слушатель и курсор.
+    resizeCleanupRef.current?.()
 
-    const onMouseMove = (moveEvent: MouseEvent) => {
-      const delta = moveEvent.clientX - startX
-      setSidebarWidth(clampSidebar(startWidth + delta))
-    }
-
-    const onMouseUp = () => {
-      document.body.style.cursor = ''
-      document.body.style.userSelect = ''
-      window.localStorage.setItem('yadisk:sidebar-width', String(sidebarWidthRef.current))
-      window.removeEventListener('mousemove', onMouseMove)
-      window.removeEventListener('mouseup', onMouseUp)
-    }
-
-    window.addEventListener('mousemove', onMouseMove)
-    window.addEventListener('mouseup', onMouseUp)
+    resizeCleanupRef.current = startSidebarResizeCore({
+      startX: event.clientX,
+      startWidth: sidebarWidthRef.current,
+      clamp: clampSidebar,
+      onWidth: setSidebarWidth,
+      env: {
+        addListener: (type, listener) =>
+          window.addEventListener(type, listener as EventListener),
+        removeListener: (type, listener) =>
+          window.removeEventListener(type, listener as EventListener),
+        setCursor: (value) => {
+          document.body.style.cursor = value
+        },
+        setUserSelect: (value) => {
+          document.body.style.userSelect = value
+        },
+        persistWidth: (width) => {
+          window.localStorage.setItem('yadisk:sidebar-width', String(width))
+        },
+      },
+    })
   }
 
   return {

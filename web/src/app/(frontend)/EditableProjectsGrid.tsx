@@ -22,6 +22,12 @@ import { CSS } from '@dnd-kit/utilities'
 
 import type { ProjectRecord } from './projects/shared'
 import { CardSize, Plate, projectHref, projectLabel } from './projects/PlateCard'
+import {
+  buildOrderUpdates,
+  orderPatchError,
+  summarizeOrderFailures,
+  type OrderFailure,
+} from './projects/orderPersistence'
 import { EditProjectDialog } from './EditProjectDialog'
 import { fetchMe, isAdminUser } from '@/utilities/me'
 
@@ -173,8 +179,11 @@ export const EditableProjectsGrid: React.FC<Props> = ({
     setOrderError(null)
     try {
       // Шаг sortOrder = 10, начиная с 10. Так у каждого проекта будет уникальное значение.
-      const updates = ordered.map((p, idx) => ({ id: p.id, sortOrder: (idx + 1) * 10 }))
-      await Promise.all(
+      const updates = buildOrderUpdates(ordered)
+      // allSettled, а не all: отказ одного PATCH не должен гасить остальные
+      // (они и так уже ушли и часть из них применена), и оператор должен
+      // видеть ВСЕ несохранённые плашки, а не только первую.
+      const results = await Promise.allSettled(
         updates.map((u) =>
           fetch(`/api/projects/${u.id}`, {
             method: 'PATCH',
@@ -184,11 +193,25 @@ export const EditableProjectsGrid: React.FC<Props> = ({
           }).then(async (res) => {
             if (!res.ok) {
               const txt = await res.text().catch(() => '')
-              throw new Error(`PATCH ${u.id} ${res.status}: ${txt.slice(0, 120)}`)
+              throw new Error(orderPatchError(u.id, res.status, txt))
             }
           }),
         ),
       )
+
+      const failures: OrderFailure[] = []
+      results.forEach((result, index) => {
+        if (result.status !== 'rejected') return
+        const reason: unknown = result.reason
+        failures.push({
+          id: updates[index].id,
+          message: reason instanceof Error ? reason.message : String(reason),
+        })
+      })
+
+      if (failures.length > 0) {
+        throw new Error(summarizeOrderFailures(failures))
+      }
     } catch (e) {
       setOrderError(String((e as Error).message || e))
     } finally {

@@ -21,6 +21,7 @@ import {
   uploadLocalFileToYandex,
 } from '../server/integrations/yandex-disk'
 import { preventDeleteIfInUse } from '../server/media-usage/preventDeleteHook'
+import { mediaProxyUrl } from '../utilities/mediaPath'
 
 const filename = fileURLToPath(import.meta.url)
 const dirname = path.dirname(filename)
@@ -209,7 +210,7 @@ export const Media: CollectionConfig = {
         // Records without yandexPath (currently 0 in prod per baseline 2026-05-22,
         // but kept as a safety net) get the standard Payload staticDir URL untouched.
         if (doc.yandexPath || doc.yandexResourceId) {
-          const proxyUrl = `/api/media/file/${doc.id}`
+          const proxyUrl = mediaProxyUrl(doc.id)
           doc.url = proxyUrl
           doc.thumbnailURL = proxyUrl
           doc.sizes = undefined
