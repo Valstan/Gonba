@@ -5,19 +5,16 @@ import { useEffect, useRef, useState } from 'react'
 import { LentaCamera } from './LentaCamera'
 import { LentaModal } from './LentaModal'
 import type { LentaItem } from './lentaTypes'
+import { admitPick, queueRoom, releasePicks, removePick, type PickQueue } from './pickQueue'
 import {
   CLIENT_MAX_FILES,
   measureAndPrepare,
   UPLOAD_ERROR_TEXT,
   UploadError,
   uploadPost,
-  type Prepared,
 } from './ugcClient'
 
 type Status = 'idle' | 'uploading' | 'success' | 'error'
-
-// Один выбранный файл в очереди поста (превью-blob URL живёт до отправки/сброса).
-type Picked = { id: string; prepared: Prepared; previewUrl: string }
 
 let pickSeq = 0
 const nextPickId = () => `p${++pickSeq}`
@@ -43,21 +40,37 @@ export function LentaUpload({
   const [status, setStatus] = useState<Status>('idle')
   const [errCode, setErrCode] = useState<string | null>(null)
   const [progress, setProgress] = useState(0)
-  const [files, setFiles] = useState<Picked[]>([])
+  // Очередь файлов. `queueRef` — источник правды для ПРАВИЛ (сколько ещё
+  // влезает), `files` — то же самое для отрисовки. Почему два, а не одно
+  // состояние: React-состояние отдаёт снимок на момент рендера, а «влезает»
+  // должно считаться по текущей очереди — иначе два параллельных вызова
+  // `addFiles()` (камера + выбор из галереи) считают «место» по одному
+  // снимку и один файл уходит молча.
+  const [files, setFiles] = useState<PickQueue>([])
+  const queueRef = useRef<PickQueue>([])
   const [caption, setCaption] = useState('')
   const [author, setAuthor] = useState('')
   const [consent, setConsent] = useState(false)
   const [cameraOpen, setCameraOpen] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
 
+  // Уход со страницы с открытой формой: отзываем preview-URL всех файлов
+  // очереди. Раньше этот случай не был покрыт вообще — object-URL доживал
+  // до закрытия вкладки.
+  useEffect(() => {
+    return () => {
+      releasePicks(queueRef.current)
+      queueRef.current = []
+    }
+  }, [])
+
   function reset() {
     setStatus('idle')
     setErrCode(null)
     setProgress(0)
-    setFiles((prev) => {
-      prev.forEach((f) => URL.revokeObjectURL(f.previewUrl))
-      return []
-    })
+    releasePicks(queueRef.current)
+    queueRef.current = []
+    setFiles([])
     setCaption('')
     setAuthor('')
     setConsent(false)
@@ -77,7 +90,9 @@ export function LentaUpload({
     setCameraOpen(false)
     setErrCode(null)
     const arr = Array.from(list)
-    const room = CLIENT_MAX_FILES - files.length
+    // «Место» считаем по ТЕКУЩЕЙ очереди, а не по снимку рендера: снимок
+    // устаревает к моменту, когда файл дождался подготовки.
+    const room = queueRoom(queueRef.current, CLIENT_MAX_FILES)
     if (room <= 0) {
       setErrCode('too_many')
       return
@@ -85,11 +100,18 @@ export function LentaUpload({
     if (arr.length > room) setErrCode('too_many')
     for (const file of arr.slice(0, room)) {
       try {
-        const p = await measureAndPrepare(file)
-        const previewUrl = URL.createObjectURL(p.blob)
-        setFiles((prev) =>
-          prev.length >= CLIENT_MAX_FILES ? prev : [...prev, { id: nextPickId(), prepared: p, previewUrl }],
-        )
+        const prepared = await measureAndPrepare(file)
+        // Проверка вместимости — ВНУТРИ добавления и ДО создания preview-URL:
+        // отклонённый файл не создаёт object-URL, то есть нечего отзывать.
+        const admitted = admitPick(queueRef.current, prepared, nextPickId(), CLIENT_MAX_FILES)
+        if (!admitted.accepted) {
+          // Место занято параллельным добавлением (камера + галерея) — говорим
+          // честно, а не выбрасываем файл молча.
+          setErrCode('too_many')
+          break
+        }
+        queueRef.current = admitted.queue
+        setFiles(admitted.queue)
       } catch (err) {
         setErrCode(err instanceof UploadError ? err.code : 'failed')
       }
@@ -97,11 +119,10 @@ export function LentaUpload({
   }
 
   function removeFile(id: string) {
-    setFiles((prev) => {
-      const f = prev.find((x) => x.id === id)
-      if (f) URL.revokeObjectURL(f.previewUrl)
-      return prev.filter((x) => x.id !== id)
-    })
+    const { queue, removed } = removePick(queueRef.current, id)
+    if (removed) releasePicks([removed])
+    queueRef.current = queue
+    setFiles(queue)
     setErrCode(null)
   }
 
@@ -113,7 +134,10 @@ export function LentaUpload({
   }
 
   async function submit() {
-    if (files.length === 0) return
+    // Список файлов для отправки — из очереди (источник правды), а не из
+    // снимка рендера.
+    const queue = queueRef.current
+    if (queue.length === 0) return
     if (!consent) {
       setStatus('error')
       setErrCode('consent')
@@ -124,7 +148,7 @@ export function LentaUpload({
     setProgress(0)
     try {
       const { id, media } = await uploadPost(
-        files.map((f) => f.prepared),
+        queue.map((f) => f.prepared),
         { caption: caption.trim(), authorName: author.trim(), onProgress: setProgress },
       )
       const cover = media[0]
