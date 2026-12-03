@@ -30,5 +30,10 @@
 - [`docs/followups/ideas.md`](followups/ideas.md) — 🟢 Идеи
 - [`docs/followups/stalled-history.md`](followups/stalled-history.md) — История пересечений
 
+Отдельно (не пункты бэклога, а справочник — в сканировании старения не участвует):
+[`docs/followups/lessons.md`](followups/lessons.md) — 📎 **уроки проекта**: длинные
+разборы граблей и правил, вынесенные 03.12 из раздела «Не забыть» файла
+`docs/SESSION_HANDOFF.md`, который стоял на потолке 64 КБ.
+
 Правки пунктов — в файлах `docs/followups/`; новые пункты добавляй в соответствующий файл (свежие сверху), а не сюда.
 

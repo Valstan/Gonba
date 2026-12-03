@@ -178,3 +178,23 @@ jobs:
         env:
           E2E_TEST_SECRET: local-e2e-secret
         run: npx playwright test tests/e2e/frontend.e2e.spec.ts --config=playwright.config.ts --project=chromium --reporter=line
+
+      - name: E2E — форма загрузки «Народной ленты»
+        # Гейт на ПОВЕДЕНИЕ формы, а не на текст ошибки. Измеритель дефекта —
+        # число «живых» object-URL (созданы и ещё не отозваны) против числа
+        # файлов в очереди: утечка blob-URL (#1028) видна только так, потому
+        # что утверждение «текст ошибки виден» остаётся зелёным даже под
+        # откаченным фиксом.
+        #
+        # Отдельный шаг, а не ещё один тест в смоук-у: у гейта свой
+        # браузерный контекст и своя фикстура, и «дым» должен остаться дымом.
+        # Побочная цена — второй старт `npm start` (~40 с); берём её за ясность
+        # красного гейта (как с гейтом importmap: красный шаг секунд за 10
+        # вместо 3-минутной сборки).
+        #
+        # Приёмка гейта (brain #113): на откаченном фиксе 3 из 4 сценариев
+        # красные, и каждый — на своём дефекте. Таблица «сценарий → дефект» и
+        # разбор — docs/mind/runs/2026-12-03-karman-1028-lenta-live-check.md.
+        env:
+          E2E_TEST_SECRET: local-e2e-secret
+        run: npx playwright test tests/e2e/lenta-upload.e2e.spec.ts --config=playwright.config.ts --project=chromium --reporter=line
