@@ -15,6 +15,7 @@ import { useAdminMode } from '@/providers/AdminMode'
 import { InlineImage } from './InlineImage.client'
 import { LiteRichTextEditor } from './LiteRichTextEditor.client'
 import { hasUnsupportedNodes, htmlToLexical, lexicalToHtml } from './lexical-lite'
+import { mediaPreviewUrl } from './mediaValue'
 
 export type ProjectGalleryItemData = {
   id: number | string | null
@@ -105,7 +106,7 @@ export const ProjectDetailEditor: React.FC<{ project: ProjectDetailEditorData }>
         uid: nextGalleryUid(),
         rawId: it.id,
         mediaId: it.imageId,
-        previewUrl: it.imageUrl ?? (it.imageId != null ? `/api/media/file/${it.imageId}` : null),
+        previewUrl: it.imageUrl ?? mediaPreviewUrl(it.imageId),
         caption: it.caption || '',
       })),
     )
