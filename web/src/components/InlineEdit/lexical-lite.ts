@@ -101,11 +101,6 @@ export function hasUnsupportedNodes(state: unknown): boolean {
   return root.children.some(hasUnsupportedBlock)
 }
 
-export function isEmptyLexical(state: unknown): boolean {
-  const root = (state as LexRoot)?.root
-  return !root || !Array.isArray(root.children) || root.children.length === 0
-}
-
 // ---------------------------------------------------------------------------
 // Lexical → HTML (для загрузки существующего контента в contentEditable)
 // ---------------------------------------------------------------------------

@@ -3,7 +3,6 @@ import { getPayload } from 'payload'
 import { cache } from 'react'
 
 import type { Media as PayloadMedia } from '@/payload-types'
-import { sections, type SectionDefinition } from './data'
 import { withRetry } from '@/utilities/withRetry'
 
 type VisualMedia = PayloadMedia
@@ -57,35 +56,6 @@ const loadMediaPool = cache(async (): Promise<VisualMedia[]> => {
   }
 
   return [...deduped.values()]
-})
-
-const pickByKeywords = (pool: VisualMedia[], keywords: string[], usedIds: Set<number>) => {
-  const scored = pool
-    .filter((item) => !usedIds.has(item.id))
-    .map((item) => ({ item, score: scoreByKeywords(item, keywords) }))
-    .sort((a, b) => b.score - a.score)
-
-  const best = scored.find((candidate) => candidate.score > 0)?.item ?? scored[0]?.item ?? null
-  if (best) usedIds.add(best.id)
-  return best
-}
-
-export const getSectionVisualMap = cache(async (customSections: SectionDefinition[] = sections) => {
-  const pool = await loadMediaPool()
-  const usedIds = new Set<number>()
-  const visualMap = new Map<string, VisualMedia | null>()
-
-  for (const section of customSections) {
-    visualMap.set(section.slug, pickByKeywords(pool, section.imageKeywords, usedIds))
-  }
-
-  return visualMap
-})
-
-export const getDeerCenterVisual = cache(async () => {
-  const pool = await loadMediaPool()
-  const used = new Set<number>()
-  return pickByKeywords(pool, ['олень', 'deer', 'ферма'], used)
 })
 
 export const getDeerGalleryVisuals = cache(async () => {

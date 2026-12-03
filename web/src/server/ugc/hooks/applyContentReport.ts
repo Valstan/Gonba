@@ -1,6 +1,6 @@
 import type { CollectionAfterChangeHook } from 'payload'
 
-import { UGC_REPORT_HIDE_THRESHOLD } from '../ugc'
+import { isUgcReportTarget, UGC_REPORT_HIDE_THRESHOLD, UGC_REPORT_TARGET_COLLECTIONS } from '../ugc'
 
 // По факту новой жалобы: пересчитать число жалоб на цель и при достижении порога
 // авто-скрыть её (status='hidden' + hiddenReason) до разбора персоналом. Пересчёт
@@ -11,10 +11,14 @@ export const applyContentReport: CollectionAfterChangeHook = async ({ doc, opera
 
   const targetType = doc?.targetType
   const targetId = Number(doc?.targetId)
-  if ((targetType !== 'submission' && targetType !== 'comment') || !Number.isInteger(targetId)) {
+  // Тип цели и коллекция — из общего места (`server/ugc/ugc.ts`), как и в
+  // `rateLimitReport`. Раньше здесь стояли **те же литералы, что и там, но
+  // написанные отдельно**: новая цель жалобы принималась бы хуком, а
+  // авто-скрытие по порогу жалоб для неё — молча не работало бы.
+  if (!isUgcReportTarget(targetType) || !Number.isInteger(targetId)) {
     return doc
   }
-  const collection = targetType === 'submission' ? 'submissions' : 'submission-comments'
+  const collection = UGC_REPORT_TARGET_COLLECTIONS[targetType]
 
   try {
     // req во всех вызовах — иначе count/findByID/update идут вне текущей транзакции и

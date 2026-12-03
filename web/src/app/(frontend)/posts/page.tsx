@@ -6,7 +6,7 @@ import { Pagination } from '@/components/Pagination'
 import configPromise from '@payload-config'
 import { getPayload } from 'payload'
 import React from 'react'
-import PageClient from './page.client'
+import { HeaderThemeSetter } from '@/providers/HeaderTheme/HeaderThemeSetter'
 import { Breadcrumbs } from '@/components/Breadcrumbs'
 import { AdminManageActions } from '@/components/AdminOverlay'
 import { withRetry } from '@/utilities/withRetry'
@@ -36,7 +36,7 @@ export default async function Page() {
 
   return (
     <div className="pt-24 pb-24">
-      <PageClient />
+      <HeaderThemeSetter theme="light" />
       <div className="container">
         <Breadcrumbs items={[{ href: '/', label: 'Главная' }, { label: 'Посты' }]} />
       </div>

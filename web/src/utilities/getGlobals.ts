@@ -4,6 +4,8 @@ import configPromise from '@payload-config'
 import { getPayload } from 'payload'
 import { unstable_cache } from 'next/cache'
 
+import { globalCacheTag } from './cacheTags'
+
 type Global = keyof Config['globals']
 
 async function getGlobal(slug: Global, depth = 0) {
@@ -27,8 +29,14 @@ async function getGlobal(slug: Global, depth = 0) {
  * попадали в ОДНУ запись кэша: кто первый отрендерил, тот и отдал данные со своей
  * глубиной. Соседний модуль `getDocument.ts` строит ключ иначе (`['slug', collection,
  * slug]`) — здесь сделано так же.
+ *
+ * **Тег — из общего модуля** (`utilities/cacheTags.ts`), как и тег документа:
+ * и «кто кладёт запись» (здесь), и «кто сбрасывает» (хуки `Header`/`Footer`)
+ * берут одну и ту же строку. Раньше тег был написан руками в трёх местах, и
+ * ничто не мешало производителю и сбрасывателю разъехаться — а запись в кэше
+ * шапки/подвала живёт до инвалидации по тегу, то есть в таком случае навсегда.
  */
 export const getCachedGlobal = (slug: Global, depth = 0) =>
   unstable_cache(async () => getGlobal(slug, depth), ['global', slug, String(depth)], {
-    tags: [`global_${slug}`],
+    tags: [globalCacheTag(slug)],
   })

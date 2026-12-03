@@ -3,6 +3,8 @@ import { randomUUID } from 'node:crypto'
 import { DeleteObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 
+import type { UgcKind } from './ugc'
+
 // Yandex Object Storage (S3-совместимое) для «Народной ленты» (UGC фото/видео).
 //
 // Принцип (docs/plans/sabantuy-borrowings.md, этап 1; паттерн Sabantuy): медиа НЕ идёт
@@ -46,14 +48,10 @@ export function publicUrl(objectKey: string): string {
   return `${PUBLIC_BASE_URL}/${objectKey.replace(/^\/+/, '')}`
 }
 
-/** Хост раздачи — для next.config remotePatterns / CSP. */
-export function publicHost(): string {
-  try {
-    return new URL(PUBLIC_BASE_URL).host
-  } catch {
-    return 'storage.yandexcloud.net'
-  }
-}
+// Раньше здесь стояла функция `publicHost()` — «хост раздачи для next.config
+// remotePatterns / CSP». Она была мёртвой: хост в конфиге задан своими
+// средствами, а `PUBLIC_BASE_URL` переопределяется через env. Убрана как
+// мёртвый код (knip: unused export).
 
 const EXT_BY_MIME: Record<string, string> = {
   'image/jpeg': 'jpg',
@@ -67,13 +65,13 @@ const EXT_BY_MIME: Record<string, string> = {
 }
 
 /** Разрешённый ли MIME для загрузки данного типа. */
-export function isAllowedMime(kind: 'photo' | 'video', mime: string): boolean {
+export function isAllowedMime(kind: UgcKind, mime: string): boolean {
   if (kind === 'photo') return mime in EXT_BY_MIME && mime.startsWith('image/')
   return mime in EXT_BY_MIME && mime.startsWith('video/')
 }
 
 /** Ключ объекта: media/lenta/<yyyymm>/<uuid>.<ext> (у GONBA фаз нет — сегмент фиксирован). */
-export function buildObjectKey(args: { kind: 'photo' | 'video'; mime: string }): string {
+export function buildObjectKey(args: { kind: UgcKind; mime: string }): string {
   const ext = EXT_BY_MIME[args.mime] || (args.kind === 'photo' ? 'jpg' : 'mp4')
   const now = new Date()
   const yyyymm = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}`

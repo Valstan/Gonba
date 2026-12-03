@@ -16,7 +16,10 @@ export const UGC_KINDS = ['photo', 'video'] as const
 export const UGC_STATUSES = ['visible', 'hidden', 'removed'] as const
 
 export type UgcKind = (typeof UGC_KINDS)[number]
-export type UgcStatus = (typeof UGC_STATUSES)[number]
+
+/** Вид файла известен? ('photo' | 'video') — иначе цель/файл неизвестны. */
+export const isUgcKind = (value: unknown): value is UgcKind =>
+  typeof value === 'string' && (UGC_KINDS as readonly string[]).includes(value)
 
 // Порог авто-скрытия по жалобам. Постмодерация: контент виден сразу, но при накоплении
 // жалоб система прячет до разбора персоналом.
@@ -147,6 +150,31 @@ export function ownerHashFromHeaders(headers: Headers): string | null {
 // Цели жалоб (content-reports): на что можно пожаловаться.
 export const UGC_REPORT_TARGETS = ['submission', 'comment'] as const
 export type UgcReportTarget = (typeof UGC_REPORT_TARGETS)[number]
+
+/**
+ * Куда смотрит жалоба: тип цели → коллекция Payload.
+ *
+ * **Почему это одна карта, а не две проверки руками.** Соответствие «тип жалобы →
+ * коллекция» было написано **дважды** — в `hooks/rateLimitReport.ts` и в
+ * `hooks/applyContentReport.ts`, — а сам список допустимых целей был продублирован
+ * литералом в обоих. Расхождение здесь не косметическое: если в
+ * `UGC_REPORT_TARGETS` добавили бы новую цель, `rateLimitReport` её принял бы, а
+ * `applyContentReport` — **молча проигнорировал** (там проверка стояла на
+ * литералах), то есть авто-скрытие по порогу жалоб перестало бы работать для
+ * новой цели. Никто бы об этом не узнал: жалобы принимались, счётчик рос, а
+ * публикация не скрывалась.
+ */
+export const UGC_REPORT_TARGET_COLLECTIONS = {
+  submission: 'submissions',
+  comment: 'submission-comments',
+} as const
+
+/** Коллекция, в которой живёт цель UGC-действия (жалобы, реакции, комментария). */
+export type UgcTargetCollection = (typeof UGC_REPORT_TARGET_COLLECTIONS)[UgcReportTarget]
+
+/** Тип цели жалобы известен? (иначе цель неизвестна — край, а не 500) */
+export const isUgcReportTarget = (value: unknown): value is UgcReportTarget =>
+  typeof value === 'string' && (UGC_REPORT_TARGETS as readonly string[]).includes(value)
 
 // Управляющие символы (кроме \t=09, \n=0A) — вырезаем из пользовательского текста.
 // Строка-форма RegExp с \u-escape (не литеральные control-символы в исходнике).
