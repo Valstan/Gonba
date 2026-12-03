@@ -26,6 +26,19 @@ export function LentaCamera({
   const chunksRef = useRef<Blob[]>([])
   const timerRef = useRef<number | null>(null)
 
+  // Жива ли ещё камера? Флаг для асинхронных callback'ов: и снимок
+  // (`canvas.toBlob`), и остановка записи (`rec.onstop`) срабатывают уже ПОСЛЕ
+  // того, как форма могла закрыться (пользователь закрыл модалку во время
+  // записи). Раньше такой файл всё равно попадал в очередь поста — «призрак»,
+  // которого пользователь не выбирал, а форма уже сброшена.
+  const aliveRef = useRef(true)
+  useEffect(() => {
+    aliveRef.current = true
+    return () => {
+      aliveRef.current = false
+    }
+  }, [])
+
   const [mode, setMode] = useState<CamMode>('photo')
   const [facing, setFacing] = useState<'environment' | 'user'>('environment')
   const [status, setStatus] = useState<CamStatus>('init')
@@ -85,6 +98,9 @@ export function LentaCamera({
     canvas.toBlob(
       (blob) => {
         if (!blob) return
+        // Форма могла закрыться, пока декодировался снимок — файл в очередь
+        // поста не попадает.
+        if (!aliveRef.current) return
         const file = new File([blob], `camera-${Date.now()}.jpg`, { type: 'image/jpeg' })
         stopStream()
         onCaptured(file)
@@ -110,6 +126,9 @@ export function LentaCamera({
       if (e.data && e.data.size) chunksRef.current.push(e.data)
     }
     rec.onstop = () => {
+      // Запись могла остановиться сама (поток закрыли при размонтировании) —
+      // тогда файл уже никому не нужен: форма закрыта, очередь сброшена.
+      if (!aliveRef.current) return
       const type = baseMime(rec.mimeType || mime || 'video/webm')
       const ext = type.includes('mp4') ? 'mp4' : 'webm'
       const blob = new Blob(chunksRef.current, { type })
