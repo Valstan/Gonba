@@ -81,6 +81,7 @@ CLAUDE.md / GEMINI.md / QWEN.md — тонкие адаптеры к AGENTS.md
 | **Local API (поиск по id)** | `web/src/server/payload/findById.ts` | загрузка документа по id с честным разделением «нет документа» (404) и «сбой хранилища» (500) | зовут `/api/ugc/*`, `/api/media/*`, UGC-хуки (`assertVisibleTarget`) |
 | **Разбор входа** | `web/src/utilities/requestBody.ts`, `numbers.ts`, `dates.ts`, `hash.ts`, `env.ts`, `analytics.ts` | разбор тела запроса (`readJsonObject`, `readIntegerId`), нормализация чисел (`readBoundedInt` — с границами, `readFiniteNumber` — «число или ничего») и дат (`readIsoTimestamp`), общий примитив хеша (`hashWithSalt`), числа из окружения (`readPositiveIntEnv` — «положительное целое или дефолт + предупреждение»; `readNonNegativeIntEnv` — та же форма для мест, где `0` осмыслен), счётчик Метрики (`readYmCounterId` — правило в одном месте) | зовут API-маршруты; общий контракт — «край = 400, а не 500», числа не доезжают до SQL как `NaN`/`Infinity`, дата проверяется разбором полей (не `Date.parse`), **конфигурация — тоже вход**: число из env проходит проверку, а не `Number()` |
 | **Пути и флаги** | `web/src/utilities/diskPaths.ts`, `booleans.ts`, `mediaPath.ts` | общий разбор пути Я.Диска (`normalizeDiskPath`, `folderPrefix`, `isPathUnderFolder`, `getParentPath`), «правдивого» флага (`readBoolean`) и обратного правила «ложь только когда сказано прямо» (`readBooleanDefaultTrue`), путь к медиа на фронте (`toFrontendMediaPath`) | зовут серверные обработчики Я.Диска, админский UI (`YandexDiskManager`), карточки проектов и карусель; **без `server-only`** — модули тянет и клиентский бандл |
+| **Проверка использования файла (usage)** | `web/src/utilities/usageCheck.ts`, `web/src/server/media-usage/usageLookup.ts`, `web/src/app/yadisk-api/usage/route.ts` | где используются файлы с Я.Диска: единые **состояния** проверки (`unchecked` / `checking` / `checked` / `failed`), поиск по БД **постранично** (без молчаливого `limit`), сбой хранилища **не выглядит** как «использований нет» | зовёт админский UI (`components/YandexDiskManager`) — колонка «Использование» и **оба** разрушающих пути (перенос в корзину, удаление из контекстного меню); **«Не используется» = «проверка прошла и ничего не нашлось»** — см. «Хрупкие места» |
 | **Inline-редактор (lite rich-text)** | `web/src/components/InlineEdit/lexical-lite.ts` | конвертер Lexical ↔ HTML для правки текста прямо на сайте + проверка «потянуть ли этот контент» (`hasUnsupportedNodes`, рекурсивная) | зовут `PageEditor` / `PostEditor` / `ProjectDetailEditor`; **граница с потерями**: контент, который конвертер не умеет отдать без потерь, в онсайт-редактор не пускают (правка в /admin) — см. «Хрупкие места» |
 | **UGC** | `web/src/server/ugc/` | комментарии, реакции, жалобы, просмотры, антипрофан | дёргается хуками коллекций `Submissions*` и `ContentReports`; лимиты берёт из `server/rate-limit/` |
 | **SEO и поиск** | `web/src/seo/`, `web/src/search/` | метаданные, JSON-LD, синонимы, переиндексация | `search:beforeSync` → FTS-индекс; `npm run search:reindex` |
@@ -107,6 +108,10 @@ CLAUDE.md / GEMINI.md / QWEN.md — тонкие адаптеры к AGENTS.md
 
 systemd timer ──► /api/vk-auto-sync/trigger ──► VK (SARAFAN gateway)
 systemd timer ──► gonba-media-cache.timer ──► чистка кэша медиа
+
+Менеджер Я.Диска ──► POST /yadisk-api/usage ──► usageLookup ──► Payload ──► PostgreSQL
+        │                                            (постранично)
+        └──► оба разрушающих пути ──► одна проверка использования
 
 GitHub: push ──► ci.yml (web-quality) ──► workflow_run ──► deploy-prod.yml ──► бокс ──► releases/<sha>
 ```
@@ -140,6 +145,21 @@ GitHub: push ──► ci.yml (web-quality) ──► workflow_run ──► dep
   Значит правка, меняющая смысл записи, обязана менять и **ключ** записи:
   иначе старая, посчитанная по старым правилам, продолжит отдаваться (здесь
   это сделано версией ключа `REDIRECTS_CACHE_KEY_VERSION`).
+- **«Не используется» ≠ «не проверено».** Ответ проверки использования файла
+  читает **разрушающий** код (удалить файл с Диска), поэтому ложный ответ стоит
+  оборванной картинки на сайте. Три разные вещи обязаны выглядеть по-разному:
+  *проверка прошла и ничего не нашлось* / *проверка не удалась* / *проверка не
+  выполнялась*. Раньше все три давали «Не используется»: ошибка глоталась, а
+  фоновая волна проверки молча обрезалась на первых шестидесяти файлах.
+  Правило: состояния живут в одном месте (`utilities/usageCheck.ts`), а
+  выборка — постранично (`server/media-usage/usageLookup.ts`), то есть
+  `limit` = размер страницы, а не потолок списка.
+- **Разрушающий путь обязан спрашивать.** В «Менеджере Яндекс.Диска» было два
+  пути удаления, и правило «спросить, используется ли файл на сайте» стояло
+  только в одном: «перетащить в корзину» спрашивал, а «правый клик → Удалить»
+  удалял файл **навсегда** молча. Правило: **оба** пути идут через одну
+  проверку (`ensureNotUsedOrWarn`), и сорванная проверка разрушать не даёт —
+  «не знаем» ≠ «не используется».
 - **`pagination: false` в Payload НЕ снимает `limit`.** `find` считает
   `limit = args.limit ?? (pagination ? 10 : 0)` — явный `limit` побеждает и уходит в
   SQL как `LIMIT N`. Снимает его только `limit: 0` (или отсутствие `limit` вместе с

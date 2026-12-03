@@ -5,6 +5,14 @@ import { useSearchParams } from 'next/navigation'
 import React, { useCallback, useMemo, useRef, useState } from 'react'
 
 import { getParentPath } from '@/utilities/diskPaths'
+import {
+  mergeUsageStates,
+  selectPathsToCheck,
+  usageCellState,
+  USAGE_AUTO_CHECK_LIMIT,
+  type UsageCheckState,
+  type UsageEntry,
+} from '@/utilities/usageCheck'
 
 import { ActionToolbar } from './components/ActionToolbar'
 import { Breadcrumbs } from './components/Breadcrumbs'
@@ -47,15 +55,6 @@ type TransferTask = {
 }
 
 type UploadBehavior = 'overwrite' | 'skip'
-
-type UsageEntry = {
-  collection: string
-  id: string | number
-  title?: string
-  slug?: string
-  adminUrl: string
-  frontendUrl?: string
-}
 
 type TreeNode = {
   path: string
@@ -168,8 +167,7 @@ export const YandexDiskManager: React.FC = () => {
   } = useYadiskLayoutControls()
   const [tasks, setTasks] = useState<TransferTask[]>([])
   const [runtimeError, setRuntimeError] = useState<string | null>(null)
-  const [usageByPath, setUsageByPath] = useState<Record<string, UsageEntry[]>>({})
-  const [usageLoading, setUsageLoading] = useState(false)
+  const [usageStates, setUsageStates] = useState<Record<string, UsageCheckState>>({})
   const [imageViewer, setImageViewer] = useState<{ paths: string[]; index: number } | null>(null)
   const [viewerMenuOpen, setViewerMenuOpen] = useState(false)
   const [uploadReport, setUploadReport] = useState<{
@@ -208,6 +206,8 @@ export const YandexDiskManager: React.FC = () => {
     items: string[]
     usages: UsageEntry[]
     loading: boolean
+    /** Что именно будет сделано, если админ нажмёт «Всё равно удалить». */
+    kind: 'trash' | 'delete'
   } | null>(null)
   const [contextMenu, setContextMenu] = useState<{
     x: number
@@ -223,7 +223,7 @@ export const YandexDiskManager: React.FC = () => {
   const taskSequence = useRef(0)
   const tasksCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const treeNodesRef = useRef(treeNodes)
-  const usageCacheRef = useRef<Record<string, UsageEntry[]>>({})
+  const usageCacheRef = useRef<Record<string, UsageCheckState>>({})
   const uploadAnyInputRef = useRef<HTMLInputElement | null>(null)
   const uploadImageInputRef = useRef<HTMLInputElement | null>(null)
   const previewGridRef = useRef<HTMLDivElement | null>(null)
@@ -388,29 +388,41 @@ export const YandexDiskManager: React.FC = () => {
     return json.usages || []
   }, [parseJSON])
 
+  /**
+   * Фоновая проверка использования для пачки путей.
+   *
+   * **Упавшая проверка — это «ошибка проверки», а НЕ «не используется».**
+   * Раньше здесь стояло `catch { return [itemPath, []] }`: упавший запрос
+   * давал пустой список, то есть **сбой хранилища выглядел как «файла нигде
+   * нет»**, и админ мог удалить файл, который на сайте нужен. Теперь у
+   * упавшего пути собственное состояние — «ошибка проверки», и оно видно в
+   * таблице (см. `utilities/usageCheck.ts`).
+   */
   const requestUsageBatch = useCallback(
     async (itemPaths: string[]) => {
-      const missing = itemPaths.filter((itemPath) => !usageCacheRef.current[itemPath])
+      const missing = selectPathsToCheck(itemPaths, usageCacheRef.current)
       if (missing.length === 0) return
-      const entries: Array<[string, UsageEntry[]]> = await Promise.all(
+
+      setUsageStates((prev) =>
+        mergeUsageStates(
+          prev,
+          missing.map((itemPath) => ({ path: itemPath, state: { status: 'checking' } })),
+        ),
+      )
+
+      const entries = await Promise.all(
         missing.map(async (itemPath) => {
           try {
             const usages = await requestUsageCheck([itemPath])
-            return [itemPath, usages]
-          } catch {
-            return [itemPath, []]
+            return { path: itemPath, state: { status: 'checked', usages } as UsageCheckState }
+          } catch (error) {
+            const message = error instanceof Error ? error.message : 'Неизвестная ошибка'
+            return { path: itemPath, state: { status: 'failed', message } as UsageCheckState }
           }
         }),
       )
-      setUsageByPath((prev) => {
-        const next = { ...prev }
-        for (const [itemPath, usages] of entries) {
-          if (!next[itemPath]) {
-            next[itemPath] = usages
-          }
-        }
-        return next
-      })
+
+      setUsageStates((prev) => mergeUsageStates(prev, entries))
     },
     [requestUsageCheck],
   )
@@ -626,8 +638,8 @@ export const YandexDiskManager: React.FC = () => {
   }, [treeNodes])
 
   React.useEffect(() => {
-    usageCacheRef.current = usageByPath
-  }, [usageByPath])
+    usageCacheRef.current = usageStates
+  }, [usageStates])
 
   React.useEffect(() => {
     return () => {
@@ -1020,26 +1032,39 @@ export const YandexDiskManager: React.FC = () => {
     void expandTreeToPath(path)
   }, [fetchList, path, expandTreeToPath])
 
+  /**
+   * Фоновая волна проверки использования — **справочная**, не защитная.
+   *
+   * **Что было.** `.slice(0, 60)` молча отбрасывал всё, что дальше шестидесяти
+   * файлов, а таблица показывала этим файлам «Не используется» — то есть
+   * **отказ там, где правды не было**: файл мог проверяться и нигде не
+   * использоваться, а мог и вовсе не проверяться — выглядело одинаково.
+   *
+   * **Что стало.** Ограничение волны — явная константа
+   * (`USAGE_AUTO_CHECK_LIMIT`), а файлы, до которых волна не дошла, честно
+   * показывают «не проверено» (`utilities/usageCheck.ts`).
+   *
+   * **Почему ограничение волны не опасно.** Всё, что **разрушает**, делает
+   * собственную проверку ровно тех путей, с которыми совершается действие, —
+   * то есть полную и свежую (см. `ensureNotUsedOrWarn`): ограниченная волна
+   * отвечает только за справочную колонку.
+   */
   React.useEffect(() => {
     const filePaths = items
       .filter((item) => item.type === 'file')
       .map((item) => item.path)
-      .slice(0, 60)
-      .filter((itemPath) => !usageCacheRef.current[itemPath])
+      .slice(0, USAGE_AUTO_CHECK_LIMIT)
 
-    if (filePaths.length === 0) return
+    const pathsToCheck = selectPathsToCheck(filePaths, usageCacheRef.current)
+    if (pathsToCheck.length === 0) return
 
     let cancelled = false
     const run = async () => {
-      setUsageLoading(true)
       const batchSize = 10
-      for (let idx = 0; idx < filePaths.length; idx += batchSize) {
+      for (let idx = 0; idx < pathsToCheck.length; idx += batchSize) {
         if (cancelled) return
-        const chunk = filePaths.slice(idx, idx + batchSize)
+        const chunk = pathsToCheck.slice(idx, idx + batchSize)
         await requestUsageBatch(chunk)
-      }
-      if (!cancelled) {
-        setUsageLoading(false)
       }
     }
 
@@ -1315,26 +1340,63 @@ export const YandexDiskManager: React.FC = () => {
     }
   }
 
+  /**
+   * **Общая проверка использования перед разрушающим действием.**
+   *
+   * **Зачем.** В инструменте было **два** пути удаления, и правило «спросить,
+   * не используется ли файл на сайте» стояло только в одном:
+   *
+   *   - «перетащить в корзину» — спрашивал (`handleTrashDrop`);
+   *   - «правый клик → Удалить» — **не спрашивал**: только `confirm()`, после
+   *     чего файл удалялся с Диска **навсегда**. То есть один и тот же
+   *     инструмент в одном и том же состоянии мог либо предупредить, либо
+   *     молча оборвать картинку на сайте.
+   *
+   * Теперь правило одно и оно живёт здесь. Возвращает `true`, когда действие
+   * можно выполнять; `false` — когда показано предупреждение (админ ещё не
+   * решил) или когда проверка **не удалась** (тогда разрушать нельзя: мы не
+   * знаем, используется файл или нет).
+   *
+   * Проверка идёт по **тем путям, с которыми совершается действие**, то есть
+   * полная и свежая — в отличие от ограниченной фоновой волны, которая
+   * отвечает только за справочную колонку таблицы.
+   */
+  const ensureNotUsedOrWarn = useCallback(
+    async (targetPaths: string[], kind: 'trash' | 'delete'): Promise<boolean> => {
+      setTrashWarning({ items: targetPaths, usages: [], loading: true, kind })
+      try {
+        const usages = await requestUsageCheck(targetPaths)
+        if (usages.length > 0) {
+          setTrashWarning({ items: targetPaths, usages, loading: false, kind })
+          return false
+        }
+        setTrashWarning(null)
+        return true
+      } catch (error) {
+        setTrashWarning(null)
+        alert((error as Error).message)
+        return false
+      }
+    },
+    [requestUsageCheck],
+  )
+
   const handleTrashDrop = async (event: React.DragEvent) => {
     event.preventDefault()
     const itemsToTrash = selected.size > 0 ? Array.from(selected) : dragPath ? [dragPath] : []
     if (itemsToTrash.length === 0) return
     setDropMenu(null)
     setDragPath(null)
-    setTrashWarning({ items: itemsToTrash, usages: [], loading: true })
+
+    const canProceed = await ensureNotUsedOrWarn(itemsToTrash, 'trash')
+    if (!canProceed) return
+
     try {
-      const usages = await requestUsageCheck(itemsToTrash)
-      if (usages.length > 0) {
-        setTrashWarning({ items: itemsToTrash, usages, loading: false })
-        return
-      }
-      setTrashWarning(null)
       await executeMoveCopy('move', itemsToTrash, '/.trash')
       setSelected(new Set())
       await fetchList(path)
       void loadFolderChildren('/')
     } catch (error) {
-      setTrashWarning(null)
       alert((error as Error).message)
     }
   }
@@ -1428,6 +1490,13 @@ export const YandexDiskManager: React.FC = () => {
       if (!confirm(`Удалить "${item.name}"?`)) return
       const parentPath = getParentPath(item.path)
       const nextPath = path === item.path || path.startsWith(`${item.path}/`) ? parentPath : path
+
+      // Та же проверка использования, что и у «перетащить в корзину»: раньше
+      // этот путь спрашивал только `confirm()` и удалял файл **навсегда**, даже
+      // если тот висел на сайте (см. `ensureNotUsedOrWarn`).
+      const canProceed = await ensureNotUsedOrWarn([item.path], 'delete')
+      if (!canProceed) return
+
       await runPathTask('delete', [item.path], (itemPath) => postAction({ action: 'delete', path: itemPath }))
       if (nextPath !== path) {
         setPath(nextPath)
@@ -1664,7 +1733,11 @@ export const YandexDiskManager: React.FC = () => {
                     const isSelected = selected.has(item.path)
                     const isFolder = item.type === 'dir'
                     const ext = isFolder ? 'Папка' : getExtension(item.name) || '—'
-                    const usages = usageByPath[item.path] || []
+                    // Что именно известно про этот файл: проверка прошла и
+                    // ничего не нашлось / проверка не удалась / файл не
+                    // проверялся. Раньше все три случая выглядели как
+                    // «Не используется» (см. `utilities/usageCheck.ts`).
+                    const cell = usageCellState(usageStates[item.path])
                     return (
                       <tr
                         key={item.path}
@@ -1713,13 +1786,11 @@ export const YandexDiskManager: React.FC = () => {
                         <td className="yadisk__usage-cell">
                           {isFolder ? (
                             '—'
-                          ) : usageLoading && !usageByPath[item.path] ? (
-                            '...'
-                          ) : usages.length === 0 ? (
-                            'Не используется'
+                          ) : cell.kind === 'label' ? (
+                            cell.text
                           ) : (
                             <div className="yadisk__usage-links">
-                              {usages.slice(0, 2).map((usage) => (
+                              {cell.usages.slice(0, 2).map((usage) => (
                                 <a
                                   key={`${item.path}-${usage.collection}-${usage.id}`}
                                   href={usage.frontendUrl || usage.adminUrl}
@@ -1731,7 +1802,7 @@ export const YandexDiskManager: React.FC = () => {
                                     `${collectionLabels[usage.collection] || usage.collection} #${usage.id}`}
                                 </a>
                               ))}
-                              {usages.length > 2 && <span>+{usages.length - 2}</span>}
+                              {cell.usages.length > 2 && <span>+{cell.usages.length - 2}</span>}
                             </div>
                           )}
                         </td>
@@ -2174,10 +2245,18 @@ export const YandexDiskManager: React.FC = () => {
                     className="yadisk__button yadisk__button--danger"
                     type="button"
                     onClick={async () => {
-                      const items = trashWarning.items
+                      const pending = trashWarning
                       setTrashWarning(null)
                       try {
-                        await executeMoveCopy('move', items, '/.trash')
+                        if (pending.kind === 'delete') {
+                          // Тот же путь, что и «правый клик → Удалить»: удаление
+                          // с Диска навсегда, а не перенос в корзину.
+                          await runPathTask('delete', pending.items, (itemPath) =>
+                            postAction({ action: 'delete', path: itemPath }),
+                          )
+                        } else {
+                          await executeMoveCopy('move', pending.items, '/.trash')
+                        }
                         setSelected(new Set())
                         await fetchList(path)
                         void loadFolderChildren('/')
