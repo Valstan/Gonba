@@ -66,6 +66,48 @@ type ProjectDoc = {
   logo?: number | string | MediaType | null
 }
 
+type PayloadClient = Awaited<ReturnType<typeof getPayload>>
+
+/**
+ * Одна выборка: ретрай транзиентного сбоя + честная деградация.
+ *
+ * **Что было.** Пять почти одинаковых блоков «try { withRetry(payload.find) }
+ * catch { [] }» — по одному на проект, записи, события, услуги и товары. Логика
+ * одна, а написана была пять раз. И **ни один блок не говорил, почему список
+ * пуст**.
+ *
+ * **Почему это важно.** Страница — ISR (`revalidate = 600`), то есть сбой
+ * хранилища превращался в пустой рендер, который **кэшировался на всё окно
+ * ревалидации**. Посетитель видел «Пока публикаций нет. Скоро появятся!», а в
+ * логах не было **ничего**: сбой БД и правда «ничего не нашлось» выглядели
+ * одинаково. Ровно тот класс, который в проекте уже чинили дважды — «сбой
+ * хранилища не должен выглядеть как “ничего не нашлось”» (#926, проверка
+ * использования файла; #943, отбор по richtext).
+ *
+ * **Что стало.** Логика одна (здесь), а причина сбоя попадает в лог. Поведение
+ * прежнее: при стойком сбое секция и сайдбар скрываются, страница не падает в
+ * 500. Ретай прежний (`withRetry`, pool #040): транзиентный сбой БД во время
+ * ревалидации не кэшируется пустым.
+ */
+async function fetchWithDegrade<T>(
+  payload: PayloadClient,
+  slug: string,
+  label: string,
+  run: () => Promise<T>,
+  fallback: T,
+): Promise<T> {
+  try {
+    return await withRetry(run)
+  } catch (error) {
+    payload.logger.error(
+      `sections/${slug}: ${label} — сбой хранилища, рендер деградирован: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    )
+    return fallback
+  }
+}
+
 export default async function SectionDetailPage({ params: paramsPromise }: Args) {
   const { slug } = await paramsPromise
   const section = getSectionBySlug(slug)
@@ -76,15 +118,17 @@ export default async function SectionDetailPage({ params: paramsPromise }: Args)
   const payload = await getPayload({ config: configPromise })
 
   // Получаем проект, привязанный к секции.
-  // pool #040: эта страница — ISR (`revalidate = 600`), а каждый запрос ниже завёрнут
-  // в try/catch → null/[]. Без ретрая транзиентный сбой БД во время ревалидации
-  // закэшировал бы пустой/нулевой рендер на всё окно. `withRetry` гасит транзиент
-  // повторами; внешний try/catch оставлен как last-resort деградация при стойком
-  // сбое (секция/сайдбар скрываются, но страница не падает в 500).
-  let project: ProjectDoc | null = null
-  try {
-    const projectRes = await withRetry(() =>
-      payload.find({
+  // pool #040: эта страница — ISR (`revalidate = 600`), а запросы ниже завёрнуты
+  // в общий помощник `fetchWithDegrade` → ретрай транзиентного сбоя БД и
+  // last-resort деградация при стойком сбое (секция/сайдбар скрываются, но
+  // страница не падает в 500). Причина деградации — в лог, см. комментарий
+  // помощника.
+  const project = await fetchWithDegrade<ProjectDoc | null>(
+    payload,
+    slug,
+    'проект раздела',
+    async () => {
+      const projectRes = await payload.find({
         collection: 'projects',
         depth: 2,
         limit: 1,
@@ -94,122 +138,125 @@ export default async function SectionDetailPage({ params: paramsPromise }: Args)
           },
         },
         overrideAccess: false,
-      }),
-    )
-    project = (projectRes.docs[0] as ProjectDoc) || null
-  } catch {
-    project = null
-  }
+      })
+      return (projectRes.docs[0] as ProjectDoc) || null
+    },
+    null,
+  )
 
   // Получаем посты для этой секции
-  let posts: CardPostData[] = []
-  if (section.enabledSections.includes('posts')) {
-    try {
-      const postsRes = await withRetry(() =>
-        payload.find({
-          collection: 'posts',
-          depth: 2,
-          limit: 6,
-          where: {
-            ...(project
-              ? { or: [{ project: { equals: project.id } }, { relatedProjects: { equals: project.id } }] }
-              : {}),
-          },
-          sort: '-publishedAt',
-          overrideAccess: false,
-          select: {
-            title: true,
-            slug: true,
-            categories: true,
-            meta: true,
-            heroImage: true,
-          },
-        }),
+  const posts = section.enabledSections.includes('posts')
+    ? await fetchWithDegrade<CardPostData[]>(
+        payload,
+        slug,
+        'записи раздела',
+        async () => {
+          const postsRes = await payload.find({
+            collection: 'posts',
+            depth: 2,
+            limit: 6,
+            where: {
+              ...(project
+                ? { or: [{ project: { equals: project.id } }, { relatedProjects: { equals: project.id } }] }
+                : {}),
+            },
+            sort: '-publishedAt',
+            overrideAccess: false,
+            select: {
+              title: true,
+              slug: true,
+              categories: true,
+              meta: true,
+              heroImage: true,
+            },
+          })
+          return postsRes.docs as CardPostData[]
+        },
+        [],
       )
-      posts = postsRes.docs as CardPostData[]
-    } catch {
-      posts = []
-    }
-  }
+    : []
 
   // Получаем события для этой секции
-  let events: EventDoc[] = []
-  if (section.enabledSections.includes('events')) {
-    try {
-      const eventsRes = await withRetry(() =>
-        payload.find({
-          collection: 'events',
-          depth: 2,
-          limit: 4,
-          where: {
-            ...(project ? { project: { equals: project.id } } : {}),
-          },
-          sort: 'startDate',
-          overrideAccess: false,
-        }),
+  const events = section.enabledSections.includes('events')
+    ? await fetchWithDegrade<EventDoc[]>(
+        payload,
+        slug,
+        'события раздела',
+        async () => {
+          const eventsRes = await payload.find({
+            collection: 'events',
+            depth: 2,
+            limit: 4,
+            where: {
+              ...(project ? { project: { equals: project.id } } : {}),
+            },
+            sort: 'startDate',
+            overrideAccess: false,
+          })
+          return eventsRes.docs as EventDoc[]
+        },
+        [],
       )
-      events = eventsRes.docs as EventDoc[]
-    } catch {
-      events = []
-    }
-  }
+    : []
 
   // Получаем услуги для этой секции
-  let services: ServiceDoc[] = []
-  if (section.enabledSections.includes('services')) {
-    try {
-      const servicesRes = await withRetry(() =>
-        payload.find({
-          collection: 'services',
-          depth: 2,
-          limit: 6,
-          where: {
-            ...(project ? { project: { equals: project.id } } : {}),
-          },
-          sort: '-updatedAt',
-          overrideAccess: false,
-          select: {
-            title: true,
-            summary: true,
-            slug: true,
-            price: true,
-            currency: true,
-          },
-        }),
+  const services = section.enabledSections.includes('services')
+    ? await fetchWithDegrade<ServiceDoc[]>(
+        payload,
+        slug,
+        'услуги раздела',
+        async () => {
+          const servicesRes = await payload.find({
+            collection: 'services',
+            depth: 2,
+            limit: 6,
+            where: {
+              ...(project ? { project: { equals: project.id } } : {}),
+            },
+            sort: '-updatedAt',
+            overrideAccess: false,
+            select: {
+              title: true,
+              summary: true,
+              slug: true,
+              price: true,
+              currency: true,
+            },
+          })
+          return servicesRes.docs as ServiceDoc[]
+        },
+        [],
       )
-      services = servicesRes.docs as ServiceDoc[]
-    } catch {
-      services = []
-    }
-  }
+    : []
 
   // Получаем товары для этой секции
-  let products: ProductDoc[] = []
-  if (section.enabledSections.includes('shop')) {
-    try {
-      const productsRes = await withRetry(() =>
-        payload.find({
-          collection: 'products',
-          depth: 2,
-          limit: 6,
-          where: {
-            ...(project ? { project: { equals: project.id } } : {}),
-          },
-          sort: '-updatedAt',
-          overrideAccess: false,
-          select: {
-            title: true,
-            slug: true,
-            price: true,
-            currency: true,
-          },
-        }),
+  const products = section.enabledSections.includes('shop')
+    ? await fetchWithDegrade<ProductDoc[]>(
+        payload,
+        slug,
+        'товары раздела',
+        async () => {
+          const productsRes = await payload.find({
+            collection: 'products',
+            depth: 2,
+            limit: 6,
+            where: {
+              ...(project ? { project: { equals: project.id } } : {}),
+            },
+            sort: '-updatedAt',
+            overrideAccess: false,
+            select: {
+              title: true,
+              slug: true,
+              price: true,
+              currency: true,
+            },
+          })
+          return productsRes.docs as ProductDoc[]
+        },
+        [],
       )
-      products = productsRes.docs as ProductDoc[]
-    } catch {
-      products = []
-    }
-  }
+    : []
 
   const hasPosts = section.enabledSections.includes('posts') && posts.length > 0
   const hasEvents = section.enabledSections.includes('events') && events.length > 0

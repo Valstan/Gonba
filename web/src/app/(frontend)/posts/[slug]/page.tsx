@@ -15,7 +15,7 @@ import { generateMeta } from '@/utilities/generateMeta'
 import { withRetry } from '@/utilities/withRetry'
 import { JsonLd } from '@/components/seo/JsonLd'
 import { articleJsonLd } from '@/seo/jsonld'
-import PageClient from './page.client'
+import { HeaderThemeSetter } from '@/providers/HeaderTheme/HeaderThemeSetter'
 import { LivePreviewListener } from '@/components/LivePreviewListener'
 import { Breadcrumbs } from '@/components/Breadcrumbs'
 import { PostEditor } from '@/components/InlineEdit/PostEditor.client'
@@ -78,7 +78,7 @@ export default async function Post({ params: paramsPromise }: Args) {
             ]}
           />
         </div>
-        <PageClient />
+        <HeaderThemeSetter theme="dark" />
 
         {/* Allows redirects for valid pages too */}
         <PayloadRedirects disableNotFound url={url} />

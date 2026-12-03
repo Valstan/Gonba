@@ -2,12 +2,19 @@ import type { PayloadRequest } from 'payload'
 
 import { APIError } from 'payload'
 
+import type { UgcTargetCollection } from '../ugc'
+
 import { findByIdOrNull } from '@/server/payload/findById'
 
 // Помощники для хуков «Народной ленты»: загрузка цели реакции/коммента/жалобы и
 // проверка её существования/видимости. overrideAccess — серверная проверка целостности.
+//
+// Коллекции-цели — не перечислены здесь ещё раз: берутся из общей карты
+// «тип жалобы → коллекция» (`server/ugc/ugc.ts`). Раньше набор был объявлен
+// здесь третьим экземпляром, и разъехаться он мог только тихо — только
+// внутри модуля UGC, без единого сигнала снаружи.
 
-type UgcCollection = 'submissions' | 'submission-comments'
+type UgcCollection = UgcTargetCollection
 
 /**
  * Статус документа по id, либо null если не найден.

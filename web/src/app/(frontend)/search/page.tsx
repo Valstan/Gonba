@@ -5,7 +5,7 @@ import configPromise from '@payload-config'
 import { getPayload } from 'payload'
 import React from 'react'
 import { Search } from '@/search/Component'
-import PageClient from './page.client'
+import { HeaderThemeSetter } from '@/providers/HeaderTheme/HeaderThemeSetter'
 import type { CardRelationTo } from '@/components/Card'
 import { Breadcrumbs } from '@/components/Breadcrumbs'
 
@@ -148,7 +148,7 @@ export default async function Page({ searchParams: searchParamsPromise }: Args) 
 
   return (
     <div className="pt-24 pb-24">
-      <PageClient />
+      <HeaderThemeSetter theme="light" />
       <div className="container">
         <Breadcrumbs items={[{ href: '/', label: 'Главная' }, { label: 'Поиск' }]} />
       </div>

@@ -44,9 +44,6 @@ export type UsageCheckState =
   | { status: 'checked'; usages: UsageEntry[] }
   | { status: 'failed'; message: string }
 
-/** Состояние по умолчанию: проверка не выполнялась. */
-export const uncheckedUsage: UsageCheckState = { status: 'unchecked' }
-
 /**
  * Сколько файлов папки фоновая проверка обходит за один проход.
  *

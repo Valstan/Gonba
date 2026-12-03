@@ -8,6 +8,7 @@ import {
   clampText,
   enforceUgcRateLimit,
   isContentStaff,
+  isUgcKind,
   OBJECT_KEY_RE,
   UGC_MAX_AUTHOR,
   UGC_MAX_CAPTION,
@@ -35,7 +36,9 @@ function validateMediaDescriptor(m: unknown, where: string): void {
   if (!m || typeof m !== 'object') throw new APIError(`Некорректный файл (${where}).`, 400)
   const d = m as Record<string, unknown>
   const kind = d.kind
-  if (kind !== 'photo' && kind !== 'video') {
+  // Допустимые виды — из общего списка (`server/ugc/ugc.ts`), а не литералами
+  // здесь: набор видов объявлен один раз на проект. Сообщение прежнее.
+  if (!isUgcKind(kind)) {
     throw new APIError(`Тип должен быть photo или video (${where}).`, 400)
   }
   if (typeof d.objectKey !== 'string' || !OBJECT_KEY_RE.test(d.objectKey)) {

@@ -2,7 +2,6 @@ import type { Project } from '@/payload-types'
 
 export type ProjectSectionKey = 'feed' | 'lavka' | 'gallery' | 'contacts' | 'chat'
 export type LegacyProjectSectionKey = 'posts' | 'events' | 'services' | 'shop'
-export type AnyProjectSectionKey = ProjectSectionKey | LegacyProjectSectionKey
 
 export type EthnoHomepageGroup = 'stay' | 'do' | 'see' | 'shop'
 export type EthnoProjectKind = 'project' | 'person' | 'studio' | 'workshop' | 'event' | 'shop'

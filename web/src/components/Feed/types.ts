@@ -1,7 +1,5 @@
 import type { Event, Post } from '@/payload-types'
 
-export type FeedKind = 'post' | 'event'
-
 export type FeedTypeFilter = 'all' | 'news' | 'blog' | 'announcement' | 'story' | 'event'
 
 export type FeedEntry =

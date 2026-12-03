@@ -8,7 +8,8 @@ import {
   enforceUgcRateLimit,
   hashIp,
   isContentStaff,
-  UGC_REPORT_TARGETS,
+  isUgcReportTarget,
+  UGC_REPORT_TARGET_COLLECTIONS,
 } from '../ugc'
 import { assertVisibleTarget } from './ugcHelpers'
 
@@ -37,14 +38,17 @@ export const rateLimitReport: CollectionBeforeValidateHook = async ({ data, oper
   })
 
   const targetType = data.targetType
-  if (targetType !== 'submission' && targetType !== 'comment') {
+  // Тип цели и коллекция — из общего места (`server/ugc/ugc.ts`). Раньше и
+  // список целей, и соответствие «тип → коллекция» были написаны здесь
+  // литералами, а в `applyContentReport` — **теми же литералами, но другими**:
+  // новая цель жалобы принималась бы, а авто-скрытие по ней — нет.
+  if (!isUgcReportTarget(targetType)) {
     throw new APIError('Неизвестный тип цели.', 400)
   }
-  if (!UGC_REPORT_TARGETS.includes(targetType)) throw new APIError('Неизвестный тип цели.', 400)
   const targetId = Number(data.targetId)
   if (!Number.isInteger(targetId) || targetId < 1) throw new APIError('Некорректная цель.', 400)
 
-  const collection = targetType === 'submission' ? 'submissions' : 'submission-comments'
+  const collection = UGC_REPORT_TARGET_COLLECTIONS[targetType]
   await assertVisibleTarget(req, collection, targetId)
 
   // Дедуп: одна жалоба на (targetType, targetId, ipHash).

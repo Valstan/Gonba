@@ -11,7 +11,7 @@ import { RenderBlocks } from '@/blocks/RenderBlocks'
 import { RenderHero } from '@/heros/RenderHero'
 import { generateMeta } from '@/utilities/generateMeta'
 import { withRetry } from '@/utilities/withRetry'
-import PageClient from './page.client'
+import { HeaderThemeSetter } from '@/providers/HeaderTheme/HeaderThemeSetter'
 import { LivePreviewListener } from '@/components/LivePreviewListener'
 import { Breadcrumbs } from '@/components/Breadcrumbs'
 import { PageEditor } from '@/components/InlineEdit/PageEditor.client'
@@ -80,7 +80,7 @@ export default async function Page({ params: paramsPromise }: Args) {
             ]}
           />
         </div>
-        <PageClient />
+        <HeaderThemeSetter theme="light" />
         {/* Allows redirects for valid pages too */}
         <PayloadRedirects disableNotFound url={url} />
 
