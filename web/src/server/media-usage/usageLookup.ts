@@ -1,9 +1,12 @@
-import type { CollectionSlug, Payload } from 'payload'
+import type { Payload } from 'payload'
 
 import { normalizeApiPath } from '@/server/integrations/yandex-disk'
 import { folderPrefix, normalizeDiskPath } from '@/utilities/diskPaths'
 import { getServerSideURL } from '@/utilities/getURL'
 import type { UsageEntry } from '@/utilities/usageCheck'
+
+import { findMediaUsagesByIds, type MediaUsage } from './findMediaUsage'
+import { COLLECTION_META } from './sources'
 
 /**
  * Поиск «где используется файл на Диске» — **выборка без молчаливого
@@ -33,11 +36,36 @@ import type { UsageEntry } from '@/utilities/usageCheck'
  * её в 500 с записью в лог, и клиент показывает «ошибка проверки», а не
  * «Не используется».
  *
- * **Чего здесь нет и почему.** Отбор по richtext остаётся на `like` (то есть
- * «совпадает подстрока где-то в JSON»): он даёт **ложные срабатывания**, но не
- * ложных пропусков, а точный отбор требует живого замера формата `jsonb` на
- * Postgres — это решение владельца, а не обслуживание (пункт в
- * `docs/followups/tech-debt.md`).
+ * **Что было не так ещё (промт КАРМАНА #943).** К #926 этот модуль искал
+ * места использования **своей** картой путей (`USAGE_LOOKUP_COLLECTIONS`) через
+ * `payload.find` с `where` — и карта эта была **нерабочей**, а места
+ * использования не находились **никогда**:
+ *
+ *   1. **Пути к медиа внутри блоков страницы выразить нельзя.** Payload
+ *      резолвит путь в блоках по **первому** подходящему блоку: `layout.items.image`
+ *      (блок «Галерея») — работает, а `layout.items.photo` (блок «Отзывы») и
+ *      `layout.media` (блок «Медиа») — **не выражаются вовсе**
+ *      (`QueryError: The following paths cannot be queried`).
+ *   2. **Richtext не отбирается через `where` вообще.** Ссылка на медиа в
+ *      richtext лежит в Lexical upload-узле внутри `jsonb` и **не**
+ *      регистрируется в `*_rels`-таблицах (это зафиксировано ещё в
+ *      `docs/plans/media-library-integrity.md`, C.1). Оператор `like` по
+ *      jsonb-колонке в Postgres — это `ilike` по `jsonb`, а такого оператора
+ *      нет: запрос падает с ошибкой SQL.
+ *   3. **Две карты «где живёт медиа».** `sources.ts` (движок safe-delete) и
+ *      `USAGE_LOOKUP_COLLECTIONS` (здесь) отвечали на один вопрос по-разному —
+ *      и разошлись: движок знал про блоки страниц, а эта карта — нет.
+ *
+ * Итог: `/yadisk-api/usage` отдавал **500 на любой запрос с непустым
+ * `paths`** (первой падал `pages`), а клиент честно показывал «ошибка
+ * проверки». Теперь поиск идёт **движком** `findMediaUsagesByIds` — по той же
+ * карте `sources.ts`, что и safe-delete, — и места использования находятся
+ * (включая блоки страниц и ссылки в richtext).
+ *
+ * **Чего здесь нет и почему.** Адрес домашней страницы (`pages` со slug `home`)
+ * и здесь, и в `sources.ts` описан по-разному — это решение владельца
+ * (пункт в `docs/SESSION_HANDOFF.md`), поэтому **своя** карта адресов здесь
+ * осталась: сводить её с другой — значит решить за владельца.
  */
 
 /**
@@ -47,69 +75,6 @@ import type { UsageEntry } from '@/utilities/usageCheck'
  * только размер шага запроса.
  */
 const MEDIA_PAGE_SIZE = 200
-const DOCS_PAGE_SIZE = 50
-
-/** Коллекции, где ищем ссылки на медиа, и где в них лежит. */
-export type UsageLookupCollection = {
-  slug: CollectionSlug
-  titleField: string
-  slugField: string
-  /** Пути-связи (FK): `hero.media`, `gallery.image` и т.п. */
-  relationFields: string[]
-  /** Пути richtext/blocks, где медиа лежит внутри JSON. */
-  richTextFields: string[]
-}
-
-export const USAGE_LOOKUP_COLLECTIONS: UsageLookupCollection[] = [
-  {
-    slug: 'pages',
-    titleField: 'title',
-    slugField: 'slug',
-    relationFields: [
-      'hero.media',
-      'meta.image',
-      'layout.items.image',
-      'layout.items.photo',
-      'layout.media',
-    ],
-    richTextFields: ['layout', 'hero.richText'],
-  },
-  {
-    slug: 'posts',
-    titleField: 'title',
-    slugField: 'slug',
-    relationFields: ['heroImage', 'meta.image'],
-    richTextFields: ['content'],
-  },
-  {
-    slug: 'projects',
-    titleField: 'title',
-    slugField: 'slug',
-    relationFields: ['logo', 'heroImage', 'gallery.image'],
-    richTextFields: ['description'],
-  },
-  {
-    slug: 'events',
-    titleField: 'title',
-    slugField: 'slug',
-    relationFields: ['heroImage', 'gallery.image'],
-    richTextFields: ['content'],
-  },
-  {
-    slug: 'services',
-    titleField: 'title',
-    slugField: 'slug',
-    relationFields: ['heroImage'],
-    richTextFields: ['description'],
-  },
-  {
-    slug: 'products',
-    titleField: 'title',
-    slugField: 'slug',
-    relationFields: ['images.image'],
-    richTextFields: ['description'],
-  },
-]
 
 /**
  * Обход выборки по страницам — **без молчаливого обрезания**.
@@ -141,6 +106,13 @@ export async function collectAllPages<T>(
   return collected
 }
 
+/**
+ * Адрес документа на сайте — **своя карта**, а не `COLLECTION_META` движка.
+ *
+ * Разница ровно в одном: домашняя страница (`pages` со slug `home`) живёт по
+ * `/`, а не по `/home`. Свести это с другим описанием — решение владельца
+ * (пункт в `docs/SESSION_HANDOFF.md`), поэтому здесь карта своя.
+ */
 const collectionToFrontend = (collection: string, slug?: string | null) => {
   if (!slug) return null
   switch (collection) {
@@ -161,39 +133,48 @@ const collectionToFrontend = (collection: string, slug?: string | null) => {
   }
 }
 
-const buildRelationOr = (fieldPaths: string[], mediaIds: Array<number | string>) =>
-  fieldPaths.map((path) => ({
-    [path]: { in: mediaIds },
-  }))
-
-const buildRichTextOr = (fieldPaths: string[], mediaIds: Array<number | string>) => {
-  const conditions: Record<string, Record<string, string>>[] = []
-  for (const fieldPath of fieldPaths) {
-    for (const id of mediaIds) {
-      conditions.push({
-        [fieldPath]: {
-          like: `${id}`,
-        },
-      })
-    }
-  }
-  return conditions
+/**
+ * Имя глобала — **как оно названо в админке** (`HomeCarousel/config.ts`).
+ *
+ * В движке у глобала своя подпись («Карусель (глобал)») — она для сообщения
+ * safe-delete. Здесь админ видит ссылку на глобал, и называть его надо так же,
+ * как он назван в самой админке.
+ */
+const GLOBAL_TITLES: Record<string, string> = {
+  home_carousel: 'Меню-карусель',
 }
 
-const getStringField = (value: unknown) => (typeof value === 'string' ? value : undefined)
-
-const relationValueToId = (value: unknown) => {
-  if (typeof value === 'number' || typeof value === 'string') {
-    return String(value)
-  }
-  if (value && typeof value === 'object' && 'id' in value) {
-    const id = (value as { id?: unknown }).id
-    if (typeof id === 'number' || typeof id === 'string') {
-      return String(id)
+/**
+ * Собрать ответ маршрута из мест использования, найденных движком.
+ *
+ * **Контракт ответа прежний** (`{ usages: UsageEntry[] }`): коллекция, id,
+ * заголовок, slug, ссылка в админку и ссылка на сайт. Ссылки — **абсолютные**,
+ * как и раньше: клиент открывает их в новой вкладке.
+ */
+export const toUsageEntries = (usages: MediaUsage[], baseUrl: string): UsageEntry[] =>
+  usages.map((usage) => {
+    if (usage.isGlobal) {
+      // Ключ глобала в Payload (`homeCarousel`), а не ключ карты (`home_carousel`).
+      const key = COLLECTION_META[usage.collection]?.key ?? usage.collection
+      return {
+        collection: key,
+        id: key,
+        title: GLOBAL_TITLES[usage.collection] ?? usage.title ?? undefined,
+        adminUrl: `${baseUrl}${usage.adminUrl}`,
+        frontendUrl: `${baseUrl}/`,
+      }
     }
-  }
-  return null
-}
+
+    const frontendPath = collectionToFrontend(usage.collection, usage.slug)
+    return {
+      collection: usage.collection,
+      id: usage.docId ?? usage.collection,
+      title: usage.title ?? undefined,
+      slug: usage.slug ?? undefined,
+      adminUrl: `${baseUrl}${usage.adminUrl}`,
+      frontendUrl: frontendPath ? `${baseUrl}${frontendPath}` : undefined,
+    }
+  })
 
 /**
  * Где используются файлы по указанным путям Диска.
@@ -201,6 +182,9 @@ const relationValueToId = (value: unknown) => {
  * **Путь может быть файлом или папкой.** Для папки `contains` по префиксу
  * находит всё её содержимое (включая подпапки) — то есть проверяется папка
  * целиком, а не один файл.
+ *
+ * Путь → медиа (`payload.find` по `yandexPath`, обход по страницам) → места
+ * использования (**движок** `findMediaUsagesByIds`, одна карта `sources.ts`).
  *
  * Ошибки **не глотаются**: обрыв БД обязан дойти до маршрута и стать 500, а
  * не «использований нет».
@@ -242,72 +226,7 @@ export async function findUsagesForPaths(
   const mediaIds = mediaDocs.map((doc) => doc.id)
   if (!mediaIds.length) return []
 
-  const mediaIdSet = new Set(mediaIds.map((id) => String(id)))
-  const baseUrl = getServerSideURL()
-  const usages: UsageEntry[] = []
+  const { usages } = await findMediaUsagesByIds(payload, mediaIds)
 
-  for (const collection of USAGE_LOOKUP_COLLECTIONS) {
-    const relationOr = buildRelationOr(collection.relationFields, mediaIds)
-    const richTextOr = buildRichTextOr(collection.richTextFields, mediaIds)
-    const whereOr = [...relationOr, ...richTextOr]
-    if (!whereOr.length) continue
-
-    const docs = await collectAllPages((page) =>
-      payload.find({
-        collection: collection.slug,
-        depth: 0,
-        limit: DOCS_PAGE_SIZE,
-        page,
-        where: {
-          or: whereOr,
-        },
-        select: {
-          [collection.titleField]: true,
-          [collection.slugField]: true,
-        },
-      }),
-    )
-
-    for (const doc of docs) {
-      const record = doc as unknown as Record<string, unknown>
-      const title = getStringField(record[collection.titleField])
-      const slug = getStringField(record[collection.slugField])
-      const frontendPath = collectionToFrontend(collection.slug, slug)
-      usages.push({
-        collection: collection.slug,
-        id: doc.id,
-        title,
-        slug,
-        adminUrl: `${baseUrl}/admin/collections/${collection.slug}/${doc.id}`,
-        frontendUrl: frontendPath ? `${baseUrl}${frontendPath}` : undefined,
-      })
-    }
-  }
-
-  const homeCarousel = (await payload.findGlobal({
-    slug: 'homeCarousel',
-    depth: 0,
-  })) as {
-    center?: { image?: unknown }
-    items?: Array<{ image?: unknown }>
-  }
-
-  const globalMediaIds = [
-    relationValueToId(homeCarousel?.center?.image),
-    ...(Array.isArray(homeCarousel?.items)
-      ? homeCarousel.items.map((item) => relationValueToId(item?.image))
-      : []),
-  ].filter((value): value is string => Boolean(value))
-
-  if (globalMediaIds.some((id) => mediaIdSet.has(id))) {
-    usages.push({
-      collection: 'homeCarousel',
-      id: 'homeCarousel',
-      title: 'Меню-карусель',
-      adminUrl: `${baseUrl}/admin/globals/homeCarousel`,
-      frontendUrl: `${baseUrl}/`,
-    })
-  }
-
-  return usages
+  return toUsageEntries(usages, getServerSideURL())
 }

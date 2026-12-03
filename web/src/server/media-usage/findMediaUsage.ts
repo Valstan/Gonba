@@ -3,7 +3,7 @@ import type { Payload } from 'payload'
 import { ALL_MEDIA_SOURCES, COLLECTION_META, type MediaSource } from './sources'
 
 /**
- * Usage engine — finds every document/global that references a given Media id.
+ * Usage engine — finds every document/global that references the given Media.
  *
  * Strategy: one parameterized `UNION ALL` over the verified source map
  * (`sources.ts`), run via `payload.db.pool` (same raw-SQL escape hatch the FTS
@@ -13,21 +13,44 @@ import { ALL_MEDIA_SOURCES, COLLECTION_META, type MediaSource } from './sources'
  * не попали в main, пока черновик не опубликован; считается latest-версия).
  * Doc titles are then hydrated through the Local API.
  *
- * Only `$1` (the media id, validated as an integer by the caller) is dynamic —
- * all table/column/label literals come from the static config map, so the
- * assembled SQL is injection-safe.
+ * **Один запрос — на набор id (промт КАРМАНА #943).** `$1` — это массив id
+ * (`int[]`), а не одно число. Раньше движок умел только одно id за запрос, и
+ * проверка «где используется файл» для папки (десятки файлов) требовала бы
+ * десятков проходов по карте. Теперь набор id — это **один** проход.
+ *
+ * **Отбор по richtext — точный, а не «подстрока в JSON».** Ссылка на медиа в
+ * richtext лежит в Lexical upload-узле `{type:'upload', relationTo:'media',
+ * value:<id>}`; она **не** регистрируется в `*_rels`-таблицах, поэтому
+ * `payload.find` с `where` её не находит в принципе (это зафиксировано ещё в
+ * `docs/plans/media-library-integrity.md`, C.1). Здесь узел ищется прямо в
+ * `jsonb` и сверяется с набором id.
+ *
+ * Только `$1` (массив id) динамичен — все table/column/label литералы берутся
+ * из статической карты, поэтому собранный SQL инъекционно-безопасен.
  */
 
-// Recursive Lexical upload-node match. `$mid` is bound from the `vars` arg.
-const UPLOAD_PREDICATE = `'$.** ? (@.type == "upload" && @.relationTo == "media" && @.value == $mid)'`
+/**
+ * Рекурсивный поиск Lexical upload-узлов в `jsonb`.
+ *
+ * `$.**` в lax-режиме разворачивает и объекты, и массивы, поэтому узел
+ * находится на любой глубине richtext — в том числе внутри блока страницы.
+ */
+const UPLOAD_NODE_PATH = `'$.** ? (@.type == "upload" && @.relationTo == "media")'`
+
+/**
+ * Совпадение richtext-колонки с **набором** id.
+ *
+ * `jsonb_path_query` отдаёт все upload-узлы, `node->>'value'` — id внутри
+ * узла. Сравнение идёт **текстом**, а не приведением к `int`: не-numeric
+ * значение внутри узла не роняет запрос, а просто не совпадает.
+ */
+const richtextMatch = (col: string) =>
+  `EXISTS (SELECT 1 FROM jsonb_path_query(t.${col}, ${UPLOAD_NODE_PATH}) AS node WHERE node->>'value' = ANY(SELECT unnest($1::int[])::text))`
 
 const sqlStr = (s: string) => `'${s.replace(/'/g, "''")}'`
 
 function selectFor(src: MediaSource): string {
-  const cond =
-    src.match === 'fk'
-      ? `t.${src.col} = $1`
-      : `jsonb_path_exists(t.${src.col}, ${UPLOAD_PREDICATE}, jsonb_build_object('mid', $1::int))`
+  const cond = src.match === 'fk' ? `t.${src.col} = ANY($1::int[])` : richtextMatch(src.col)
 
   const c = sqlStr(src.collection)
   const f = sqlStr(src.field)
@@ -69,6 +92,8 @@ export type MediaUsage = {
   isGlobal: boolean
   docId: number | null
   title: string | null
+  /** slug документа (для коллекций, у которых он есть) */
+  slug: string | null
   /** distinct places within the doc, e.g. ['Обложка', 'В тексте'] */
   fields: string[]
   adminUrl: string | null
@@ -82,9 +107,27 @@ export type MediaUsageResult = {
   usages: MediaUsage[]
 }
 
+/** Ответ по **набору** id: те же места использования, но одним проходом по карте. */
+export type MediaUsagesByIdsResult = {
+  mediaIds: number[]
+  total: number
+  usages: MediaUsage[]
+}
+
 type RawRow = { collection: string; doc_id: number | null; field: string }
 
-export async function findMediaUsage(payload: Payload, mediaId: number): Promise<MediaUsageResult> {
+/**
+ * Найти все места, где используются перечисленные медиа.
+ *
+ * Один запрос на весь набор. Пустой набор — пустой ответ (запрос в БД не идёт).
+ */
+export async function findMediaUsagesByIds(
+  payload: Payload,
+  mediaIds: number[],
+): Promise<MediaUsagesByIdsResult> {
+  const ids = Array.from(new Set(mediaIds.filter((id) => Number.isInteger(id))))
+  if (ids.length === 0) return { mediaIds: [], total: 0, usages: [] }
+
   const pool = (
     payload.db as unknown as {
       pool: {
@@ -93,7 +136,7 @@ export async function findMediaUsage(payload: Payload, mediaId: number): Promise
     }
   ).pool
 
-  const { rows } = await pool.query(buildUsageQuery(), [mediaId])
+  const { rows } = await pool.query(buildUsageQuery(), [ids])
 
   // Group raw hits by (collection, docId), collecting distinct field labels.
   const grouped = new Map<string, { collection: string; docId: number | null; fields: Set<string> }>()
@@ -119,13 +162,13 @@ export async function findMediaUsage(payload: Payload, mediaId: number): Promise
   // Hydrate titles/slugs per collection in one query each.
   const docMeta = new Map<string, { title: string | null; slug: string | null }>()
   for (const [collection, idSet] of docIdsByCollection) {
-    const ids = Array.from(idSet)
+    const idsToLoad = Array.from(idSet)
     try {
       const res = await payload.find({
         collection: collection as never,
-        where: { id: { in: ids } },
+        where: { id: { in: idsToLoad } },
         depth: 0,
-        limit: ids.length,
+        limit: idsToLoad.length,
         pagination: false,
         overrideAccess: true,
       })
@@ -155,6 +198,7 @@ export async function findMediaUsage(payload: Payload, mediaId: number): Promise
       isGlobal: !!meta.isGlobal,
       docId: entry.docId,
       title: meta.isGlobal ? meta.label : (dm?.title ?? null),
+      slug,
       fields: Array.from(entry.fields),
       adminUrl: meta.isGlobal
         ? `/admin/globals/${meta.key}`
@@ -168,5 +212,17 @@ export async function findMediaUsage(payload: Payload, mediaId: number): Promise
   // Stable order: by collection label, then title.
   usages.sort((a, b) => a.label.localeCompare(b.label, 'ru') || (a.title || '').localeCompare(b.title || '', 'ru'))
 
-  return { mediaId, total: usages.length, usages }
+  return { mediaIds: ids, total: usages.length, usages }
+}
+
+/**
+ * Найти все места, где используется **одно** медиа.
+ *
+ * Тонкая обёртка над `findMediaUsagesByIds`: контракт прежний (`mediaId`
+ * одним числом) — его читают safe-delete, `GET /api/media/usage` и скрипт
+ * слияния дублей.
+ */
+export async function findMediaUsage(payload: Payload, mediaId: number): Promise<MediaUsageResult> {
+  const result = await findMediaUsagesByIds(payload, [mediaId])
+  return { mediaId, total: result.total, usages: result.usages }
 }
