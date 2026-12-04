@@ -1,7 +1,11 @@
 import { listYandexGalleryFolder } from '@/server/integrations/yandex-disk-gallery'
+import { yandexPublicGalleryPrefix } from '@/server/integrations/yandex-disk-config'
 import { queryProjectBySlug } from '@/app/(frontend)/projects/queries'
 
-const WHITELIST_PREFIX = (process.env.YANDEX_PUBLIC_GALLERY_PREFIX || '/public-galleries/').toLowerCase()
+// Белый список папок публичной галереи — общее правило (`yandex-disk-config`).
+// Раньше оно было написано здесь и на странице галереи проекта — двумя
+// копиями, которые могли разойтись при правке любой из них.
+const WHITELIST_PREFIX = yandexPublicGalleryPrefix()
 
 type RouteParams = { params: Promise<{ slug: string }> }
 

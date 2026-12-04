@@ -5,6 +5,7 @@ import { getPayload } from 'payload'
 
 import { requireAdmin } from '@/server/auth/requireAdmin'
 import {
+  fetchYandexFile,
   getYandexErrorFromResponse,
   getDownloadUrl,
   getPublicDownloadUrl,
@@ -14,6 +15,7 @@ import {
   yandexDiskErrorResponse,
   YandexDiskError,
 } from '@/server/integrations/yandex-disk'
+import { yandexMediaRoot } from '@/server/integrations/yandex-disk-config'
 import { readJsonObject } from '@/utilities/requestBody'
 
 type DiskImage = {
@@ -43,11 +45,6 @@ const normalizeForCompare = (value?: string | null) => {
 const isImageByNameOrMime = (name?: string, mime?: string) => {
   if ((mime || '').toLowerCase().startsWith('image/')) return true
   return IMAGE_EXT_RE.test(name || '')
-}
-
-const getDefaultMediaRoot = () => {
-  const raw = process.env.YANDEX_DISK_MEDIA_PATH || '/media'
-  return raw.startsWith('/') ? raw : `/${raw}`
 }
 
 const isTokenMissingError = (error: unknown) =>
@@ -153,7 +150,7 @@ export async function GET(request: Request) {
   }
 
   const { searchParams } = new URL(request.url)
-  const rootPath = searchParams.get('path') || getDefaultMediaRoot()
+  const rootPath = searchParams.get('path') || yandexMediaRoot()
 
   try {
     let mediaMap = new Map<string, MediaLikeDoc>()
@@ -285,7 +282,7 @@ export async function POST(request: Request) {
       return Response.json({ error: 'Не удалось получить ссылку загрузки' }, { status: 502 })
     }
 
-    const fileRes = await fetch(download.href)
+    const fileRes = await fetchYandexFile(download.href)
     if (!fileRes.ok) {
       return Response.json({ error: `Ошибка скачивания файла (${fileRes.status})` }, { status: 502 })
     }

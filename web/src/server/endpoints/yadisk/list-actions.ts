@@ -16,6 +16,7 @@ import {
   YandexDiskError,
 } from '@/server/integrations/yandex-disk'
 import { requireAdmin } from '@/server/auth/requireAdmin'
+import { yandexTrashRetentionDays } from '@/server/integrations/yandex-disk-config'
 import { readBoolean } from '@/utilities/booleans'
 import {
   folderPrefix,
@@ -136,7 +137,13 @@ export async function handleYadiskGet(request: Request) {
 
   try {
     if (targetPath === '/.trash') {
-      await cleanupYandexTrash('/.trash', 10)
+      // Срок хранения корзины — общее правило (`yandex-disk-config`).
+      // Раньше здесь стоял литерал `10`, и настройка оператора
+      // `YANDEX_TRASH_RETENTION_DAYS` на этом маршруте **молча игнорировалась**:
+      // фоновый таймер чистил корзину по настройке, а открытие корзины в
+      // «Менеджере Яндекс.Диска» — по десяти дням, то есть админский маршрут
+      // уничтожал файлы раньше, чем оператор настроил.
+      await cleanupYandexTrash('/.trash', yandexTrashRetentionDays())
     }
 
     const data = await listYandexDisk(targetPath)

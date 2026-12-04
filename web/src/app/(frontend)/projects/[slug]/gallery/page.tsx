@@ -7,11 +7,16 @@ import { Media } from '@/components/Media'
 import { ProjectGalleryEditor } from '@/components/InlineEdit/ProjectGalleryEditor.client'
 import { YandexGallerySection } from '@/components/Gallery/YandexGallerySection'
 import { listYandexGalleryFolder, type YandexGalleryItem } from '@/server/integrations/yandex-disk-gallery'
+import { yandexPublicGalleryPrefix } from '@/server/integrations/yandex-disk-config'
 import { queryProjectBySlug } from '../../queries'
 import { withRetry } from '@/utilities/withRetry'
 import type { Media as MediaType } from '@/payload-types'
 
-const YANDEX_PREFIX = (process.env.YANDEX_PUBLIC_GALLERY_PREFIX || '/public-galleries/').toLowerCase()
+// Белый список папок публичной галереи — общее правило (`yandex-disk-config`):
+// раньше оно было написано здесь и в `app/api/projects/[slug]/yadisk-gallery/
+// route.ts` — двумя копиями. Значение читается при импорте модуля — как и
+// раньше (страница статическая, значение попадает в пререндер).
+const YANDEX_PREFIX = yandexPublicGalleryPrefix()
 
 export const dynamic = 'force-static'
 export const revalidate = 600

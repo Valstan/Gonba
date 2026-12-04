@@ -3,6 +3,8 @@ import path from 'path'
 
 import { readNonNegativeIntEnv, readPositiveIntEnv } from '@/utilities/env'
 
+import { yandexDownloadTimeoutMs, yandexTrashRetentionDays } from './yandex-disk-config'
+
 /** Базовый адрес API Яндекс.Диска. Живёт здесь, а не в каждом клиенте отдельно. */
 export const YANDEX_DISK_API_BASE = 'https://cloud-api.yandex.net/v1/disk'
 const API_BASE = YANDEX_DISK_API_BASE
@@ -256,6 +258,49 @@ export const yandexFetch = async (
   return withRetry(url, { ...init, headers }, operation, createBody)
 }
 
+/**
+ * Скачать файл с Диска по presigned-ссылке — **с таймаутом на ожидание ответа**.
+ *
+ * **Почему отдельная функция, а не `yandexFetch`.** `yandexFetch` — это клиент
+ * **API** Диска: он подставляет OAuth-заголовок. Скачивание файла идёт по
+ * presigned-ссылке (`resources/download` → `href`), и такой заголовок там не
+ * нужен. Но «клиент внешнего сервиса — один» здесь означает и другое: **у
+ * скачивания должен быть предел ожидания**, как у любого обращения к внешнему
+ * сервису.
+ *
+ * **Что было.** Три места ходили к Диску «сырым» `fetch` без предела ожидания:
+ * `app/yadisk-api/preview/route.ts`, `app/api/home-carousel/disk-images/route.ts`
+ * и `app/api/media/file/[id]/route.ts` (публичный прокси всех картинок сайта).
+ * Зависшее соединение держало HTTP-запрос открытым до системных дефолтов Node
+ * (≈5 минут на заголовки и на тело) — то есть вместо ответа оператор (или
+ * посетитель) получал висящую загрузку, а воркер Next ждал. AGENTS.md уже
+ * фиксировал ровно этот класс для «второго клиента Диска» («зависшее соединение
+ * держало SSR-запрос бесконечно») — эти три места остались вне клиента.
+ *
+ * **Что именно ограничено.** Только **ожидание ответа** (до первого байта):
+ * как только ответ начался, таймер снят и тело отдаётся как есть. Обрезать
+ * передачу файла по времени нельзя — большой файл на медленной линии имеет
+ * право идти дольше, и «таймаут на всё тело» обрезал бы картинку на полпути
+ * (то есть тихо отдал бы битый файл вместо явной ошибки).
+ *
+ * Поведение успешного пути прежнее: те же адреса, тот же метод, тот же ответ.
+ * Поведение отказного пути прежнее: ошибка уходит вызывающему (как ошибка сети
+ * сегодня), разница — в том, что «ждать вечно» больше нельзя.
+ */
+export const fetchYandexFile = async (href: string): Promise<Response> => {
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), yandexDownloadTimeoutMs())
+  try {
+    const res = await fetch(href, { signal: controller.signal })
+    // Ответ пришёл — дальше тело не ограничиваем (см. шапку функции).
+    clearTimeout(timeout)
+    return res
+  } catch (error) {
+    clearTimeout(timeout)
+    throw error
+  }
+}
+
 const getBasePath = () => {
   const base = process.env.YANDEX_DISK_BASE_PATH || '/'
   if (base === '/') return '/'
@@ -430,7 +475,7 @@ export const listYandexDiskFolder = async (path = '/', offset = 0, limit = 200) 
 
 export const cleanupYandexTrash = async (
   trashPath = '/.trash',
-  retentionDays = 10,
+  retentionDays = yandexTrashRetentionDays(),
   options?: CleanupYandexTrashOptions,
 ) => {
   const cutoff = Date.now() - retentionDays * 24 * 60 * 60 * 1000

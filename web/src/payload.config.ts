@@ -36,6 +36,7 @@ import { getServerSideURL } from './utilities/getURL'
 import { readPositiveIntEnv } from './utilities/env'
 import { hasAnyRole } from './server/auth/roles'
 import { cleanupYandexTrash } from './server/integrations/yandex-disk'
+import { yandexTrashRetentionDays } from './server/integrations/yandex-disk-config'
 import { syncAllVkSources } from './server/integrations/vk-auto-sync'
 
 const filename = fileURLToPath(import.meta.url)
@@ -48,7 +49,13 @@ const dirname = path.dirname(filename)
 //     → корзина Я.Диска **не чистится никогда** (таймер ходит, а удалять нечего);
 //   - `NaN` в интервале → `setInterval(fn, NaN)` → таймер срабатывает **каждую
 //     миллисекунду** (замер: 3 тика за 59 мс) → запросы к Я.Диску пачкой.
-const TRASH_RETENTION_DAYS = readPositiveIntEnv('YANDEX_TRASH_RETENTION_DAYS', 10)
+//
+// Срок хранения корзины живёт в общем модуле (`server/integrations/
+// yandex-disk-config.ts`), а не здесь: раньше правило было написано дважды, и
+// админский маршрут («Менеджер Яндекс.Диска») держал **литерал** `10` — то есть
+// настройку оператора он игнорировал, а фоновый таймер её соблюдал. Теперь оба
+// берут одно и то же значение.
+const TRASH_RETENTION_DAYS = yandexTrashRetentionDays()
 const TRASH_CLEANUP_INTERVAL_MS = readPositiveIntEnv(
   'YANDEX_TRASH_CLEANUP_INTERVAL_MS',
   6 * 60 * 60 * 1000,
