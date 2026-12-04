@@ -12,6 +12,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { useAdminMode } from '@/providers/AdminMode'
+import { saveViaApi } from '@/utilities/saveViaApi'
 
 export type FooterLink = { label: string; href: string }
 export type FooterColumn = { heading: string; items: FooterLink[] }
@@ -91,16 +92,7 @@ export const FooterEditor: React.FC<Props> = ({ description, columns, legalAddre
           }))
           .filter((col) => col.heading || col.items.length > 0),
       }
-      const res = await fetch('/api/globals/footer', {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      })
-      if (!res.ok) {
-        const txt = await res.text().catch(() => '')
-        throw new Error(`Не удалось сохранить (${res.status}): ${txt.slice(0, 200)}`)
-      }
+      await saveViaApi({ url: '/api/globals/footer', method: 'POST', body: payload })
       setOpen(false)
       router.refresh()
     } catch (e) {

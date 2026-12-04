@@ -12,6 +12,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { useAdminMode } from '@/providers/AdminMode'
+import { saveViaApi } from '@/utilities/saveViaApi'
 import { InlineImage } from './InlineImage.client'
 import { mediaCaptionOf, mediaIdOf, mediaPreviewUrl, type RawMedia } from './mediaValue'
 
@@ -108,16 +109,7 @@ export const ProjectGalleryEditor: React.FC<{ id: number | string }> = ({ id }) 
         return base
       })
 
-      const res = await fetch(`/api/projects/${id}`, {
-        method: 'PATCH',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ gallery, _status: 'published' }),
-      })
-      if (!res.ok) {
-        const txt = await res.text().catch(() => '')
-        throw new Error(`Не удалось сохранить (${res.status}): ${txt.slice(0, 200)}`)
-      }
+      await saveViaApi({ url: `/api/projects/${id}`, method: 'PATCH', body: { gallery, _status: 'published' } })
       setOpen(false)
       router.refresh()
     } catch (e) {

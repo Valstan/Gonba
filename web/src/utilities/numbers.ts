@@ -68,6 +68,44 @@ export function readFiniteNumber(value: unknown): number | null {
 }
 
 /**
+ * Положительное целое из значения входа: **число** или **числовая строка**.
+ *
+ * **Зачем отдельный вход, если есть `readFiniteNumber`.** `Number(value)`
+ * приводит к числу **любой** тип, и это опасно там, где значение — идентификатор:
+ *
+ *   - `Number(true) === 1` — булево «да» становится id **#1**;
+ *   - `Number([5]) === 5` — массив из одного элемента становится его значением;
+ *   - `Number(['5']) === 5` — то же для массива со строкой.
+ *
+ * На разрушающих маршрутах (`/api/media/force-delete`, `/api/media/replace`)
+ * это было не «лишнее приняли», а **удаление не того файла**: тело
+ * `{"id": true}` удаляло медиафайл **#1**, а `{"id": [5]}` — **#5**. Проверка
+ * `Number.isInteger` такое не отсекала, потому что к моменту проверки значение
+ * уже было числом.
+ *
+ * **Контракт.** Число (`12`) и числовая строка (`'12'`, `' 12 '`, `'12.0'`) —
+ * принимаются: маршруты исторически принимают строковые id, и это менять
+ * незачем. Всё остальное (`true`, `[5]`, `null`, объект, `''`, `'abc'`,
+ * `'Infinity'`) — `null`, то есть «значения нет».
+ *
+ * Отличие от `readIntegerId` (`utilities/requestBody.ts`): тот принимает
+ * **только** число — потому что его вызывающие (UGC-маршруты) получают id из
+ * JSON-тела, где клиент присылает именно число. Здесь контракт шире.
+ */
+export function readPositiveInt(value: unknown): number | null {
+  if (typeof value === 'number') {
+    return Number.isSafeInteger(value) && value > 0 ? value : null
+  }
+  if (typeof value !== 'string') return null
+
+  const trimmed = value.trim()
+  if (trimmed === '') return null
+
+  const parsed = Number(trimmed)
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null
+}
+
+/**
  * Целое число из значения входа в заданных границах.
  *
  * Никогда не возвращает `NaN` и `Infinity` — это и есть весь смысл хелпера.

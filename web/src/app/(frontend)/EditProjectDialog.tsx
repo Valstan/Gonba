@@ -8,6 +8,7 @@ import { Plate } from './projects/PlateCard'
 import { MediaPicker } from '@/components/InlineEdit/MediaPicker.client'
 import { uploadOrReuseMedia } from '@/utilities/mediaUpload'
 import { toFrontendMediaPath } from '@/utilities/mediaPath'
+import { saveViaApi } from '@/utilities/saveViaApi'
 import {
   Dialog,
   DialogContent,
@@ -127,16 +128,7 @@ export const EditProjectDialog: React.FC<Props> = ({ open, project, onClose, onS
       if (fields.logo !== getMediaId(project.logo)) {
         body.logo = fields.logo
       }
-      const res = await fetch(`/api/projects/${project.id}`, {
-        method: 'PATCH',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      })
-      if (!res.ok) {
-        const txt = await res.text().catch(() => '')
-        throw new Error(`Не удалось сохранить (${res.status}): ${txt.slice(0, 200)}`)
-      }
+      await saveViaApi({ url: `/api/projects/${project.id}`, method: 'PATCH', body })
       onSaved({
         shortLabel: body.shortLabel as string,
         summary: body.summary as string,

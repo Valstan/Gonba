@@ -49,6 +49,70 @@ const getYandexErrorCode = (body?: string) => {
 
 export const getYandexErrorFromResponse = (error: YandexDiskError) => getYandexErrorCode(error.body)
 
+/**
+ * Ответ маршрута на отказ Яндекс.Диска — **одно место**.
+ *
+ * **Зачем.** Разбор ошибки Диска в JSON-ответ был написан **пять раз** — и
+ * разошёлся на **три разных вида**:
+ *
+ * ```ts
+ * // 1. download / preview / list-actions — базовый вид:
+ * if (error instanceof YandexDiskError) {
+ *   return Response.json({ error: error.message, details: error.body }, { status: error.status })
+ * }
+ * return Response.json({ error: (error as Error).message }, { status: 500 })
+ *
+ * // 2. home-carousel/disk-images — тот же вид, но статус Диска с запасным 502:
+ * return Response.json({ error: error.message, details: error.body }, { status: error.status || 502 })
+ *
+ * // 3. yadisk/upload — тот же вид плюс код ошибки Диска:
+ * return Response.json({ error: error.message, details: error.body, code: … }, { status: error.status })
+ * ```
+ *
+ * Пять копий одного правила — пять мест, где оно может разойтись дальше:
+ * поменяется форма `details`, потеряется запасной `502`, забудется `code` в
+ * `upload` — и оператор на одном маршруте получит отказ, которого на
+ * остальных нет.
+ *
+ * **Что здесь общего, а что остаётся на месте.** Общее — **вид ответа**:
+ * `{ error, details }` для ошибки Диска и `{ error }` + `500` для любой
+ * другой. Различия контуров выражены **явными параметрами** и остаются
+ * прежними:
+ *
+ * | Параметр | Кто пользуется | Что означает |
+ * |---|---|---|
+ * | `fallbackStatus` | `home-carousel/disk-images` | статус Диска, если его нет |
+ * | `withCode` | `yadisk/upload` | добавить в тело код ошибки Диска |
+ * | `unknown: 'rethrow'` | `home-carousel/disk-images` (GET) | ошибка **не** из Диска — пробросить наружу, а не отдать 500 |
+ *
+ * **Поведение не меняется:** тело ответа, код и порядок веток прежние.
+ */
+export type YandexDiskErrorResponseOptions = {
+  /** Статус, если у ошибки Диска нет своего (`error.status || fallbackStatus`). */
+  fallbackStatus?: number
+  /** Добавить в тело `code` — код ошибки Диска (`getYandexErrorFromResponse`). */
+  withCode?: boolean
+  /** Что делать с ошибкой НЕ из Диска: `respond` — отдать 500 (по умолчанию), `rethrow` — пробросить. */
+  unknown?: 'respond' | 'rethrow'
+}
+
+export const yandexDiskErrorResponse = (
+  error: unknown,
+  options: YandexDiskErrorResponseOptions = {},
+): Response => {
+  const { fallbackStatus, withCode = false, unknown = 'respond' } = options
+
+  if (error instanceof YandexDiskError) {
+    const body: Record<string, unknown> = { error: error.message, details: error.body }
+    if (withCode) body.code = getYandexErrorFromResponse(error)
+    const status = fallbackStatus === undefined ? error.status : error.status || fallbackStatus
+    return Response.json(body, { status })
+  }
+
+  if (unknown === 'rethrow') throw error
+  return Response.json({ error: (error as Error).message }, { status: 500 })
+}
+
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 const shouldRetryStatus = (status: number) => {

@@ -2,9 +2,8 @@ import { requireAdmin } from '@/server/auth/requireAdmin'
 import {
   ensureYandexPath,
   getUploadUrl,
-  getYandexErrorFromResponse,
   normalizeApiPath,
-  YandexDiskError,
+  yandexDiskErrorResponse,
 } from '@/server/integrations/yandex-disk'
 import { readBooleanDefaultTrue } from '@/utilities/booleans'
 import { readJsonObject } from '@/utilities/requestBody'
@@ -42,12 +41,8 @@ export async function handleYadiskUploadPost(request: Request) {
     const data = await getUploadUrl(fullPath, overwrite)
     return Response.json({ data })
   } catch (error) {
-    if (error instanceof YandexDiskError) {
-      return Response.json(
-        { error: error.message, details: error.body, code: getYandexErrorFromResponse(error) },
-        { status: error.status },
-      )
-    }
-    return Response.json({ error: (error as Error).message }, { status: 500 })
+    // Разбор отказа Диска в JSON — общий (`yandexDiskErrorResponse`); у этого
+    // контура в тело ответа ещё входит код ошибки Диска (`code`).
+    return yandexDiskErrorResponse(error, { withCode: true })
   }
 }

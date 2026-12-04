@@ -12,6 +12,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { useAdminMode } from '@/providers/AdminMode'
+import { saveViaApi } from '@/utilities/saveViaApi'
 import { InlineImage } from './InlineImage.client'
 import { LiteRichTextEditor } from './LiteRichTextEditor.client'
 import { hasUnsupportedNodes, htmlToLexical, lexicalToHtml } from './lexical-lite'
@@ -242,16 +243,7 @@ export const PageEditor: React.FC<{ id: number | string; title: string }> = ({ i
         body.hero = h
       }
 
-      const res = await fetch(`/api/pages/${id}`, {
-        method: 'PATCH',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      })
-      if (!res.ok) {
-        const txt = await res.text().catch(() => '')
-        throw new Error(`Не удалось сохранить (${res.status}): ${txt.slice(0, 200)}`)
-      }
+      await saveViaApi({ url: `/api/pages/${id}`, method: 'PATCH', body })
       setOpen(false)
       router.refresh()
     } catch (e) {
