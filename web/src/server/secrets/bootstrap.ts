@@ -1,3 +1,5 @@
+import { releaseResponseBody } from '@/server/http/releaseResponseBody'
+
 const REQUIRED = ['DATABASE_URL', 'PAYLOAD_SECRET'] as const
 
 // Allowlist: новый runtime-секрет в .env.example добавлять сюда осознанно.
@@ -49,7 +51,14 @@ export async function bootstrapSecretsFromVault(
       headers: { Authorization: `Bearer ${token}` },
       signal: AbortSignal.timeout(5000),
     })
-    if (!response.ok) throw new Error(`GET ${response.status}`)
+    if (!response.ok) {
+      // Ответ, который мы выбрасываем, — освобождаем: непрочитанное тело держит
+      // сокет занятым (см. `server/http/releaseResponseBody.ts`). Правило то же,
+      // что и у остальных клиентов: освобождение — часть уборки, а не забота
+      // вызывающего.
+      await releaseResponseBody(response)
+      throw new Error(`GET ${response.status}`)
+    }
 
     const body = (await response.json()) as { secrets?: Record<string, string> }
     const ignored: string[] = []

@@ -1,5 +1,7 @@
 import type { CollectionSlug, Payload, PayloadRequest, File } from 'payload'
 
+import { releaseResponseBody } from '@/server/http/releaseResponseBody'
+
 import { contactForm as contactFormData } from './contact-form'
 import { contact as contactPageData } from './contact-page'
 import { home } from './home'
@@ -371,6 +373,9 @@ async function fetchFileByURL(url: string): Promise<File> {
   })
 
   if (!res.ok) {
+    // Ответ, который мы выбрасываем, — освобождаем: непрочитанное тело держит
+    // сокет занятым (см. `server/http/releaseResponseBody.ts`).
+    await releaseResponseBody(res)
     throw new Error(`Failed to fetch file from ${url}, status: ${res.status}`)
   }
 

@@ -3,6 +3,7 @@ import crypto from 'crypto'
 import type { Payload } from 'payload'
 import type { Post, VkAutoSync } from '@/payload-types'
 
+import { releaseResponseBody } from '@/server/http/releaseResponseBody'
 import { readNonNegativeIntEnv } from '@/utilities/env'
 
 import { parseVkCommunityIdentifier } from './vk-auto-sync-resolve'
@@ -364,6 +365,11 @@ export async function downloadDedupMedia(
       payload.logger.warn(
         `[vk-auto-sync] фото не скачалось: HTTP ${res.status} (${imageUrl}) — в публикации фото не будет`,
       )
+      // Ответ, который мы выбрасываем, — освобождаем: непрочитанное тело держит
+      // сокет занятым (см. `server/http/releaseResponseBody.ts`). Здесь это
+      // особенно заметно: скачивание идёт на **каждое фото каждого поста**, то
+      // есть одна серия отказов CDN оставила бы десятки занятых соединений.
+      await releaseResponseBody(res)
       return null
     }
     const buffer = Buffer.from(await (await res.blob()).arrayBuffer())

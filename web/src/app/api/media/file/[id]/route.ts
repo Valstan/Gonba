@@ -6,9 +6,10 @@ import { Readable } from 'stream'
 import { pipeline } from 'stream/promises'
 import { getPayload } from 'payload'
 
-import { checkRateLimit } from '@/server/rate-limit/fixedWindow'
+import { releaseResponseBody } from '@/server/http/releaseResponseBody'
 import { fetchYandexFile, getDownloadUrl, YandexDiskError } from '@/server/integrations/yandex-disk'
 import { findByIdOrNull } from '@/server/payload/findById'
+import { checkRateLimit } from '@/server/rate-limit/fixedWindow'
 import { readPositiveIntEnv } from '@/utilities/env'
 import { getRequestIpHash } from '@/utilities/getRequestIpHash'
 import { readPositiveInt } from '@/utilities/numbers'
@@ -248,6 +249,11 @@ export async function GET(request: Request, { params }: RouteParams) {
   }
   if (!upstream.ok || !upstream.body) {
     payload.logger.error(`media/file/${id}: upstream fetch ${upstream.status}`)
+    // Ответ, который мы выбрасываем, — освобождаем: непрочитанное тело держит
+    // сокет занятым (см. `server/http/releaseResponseBody.ts`). Это **публичная**
+    // раздача всех картинок сайта, то есть отказ Диска на одной картинке
+    // оставлял бы занятое соединение на каждом таком запросе.
+    await releaseResponseBody(upstream)
     return Response.json({ error: `Upstream fetch failed (${upstream.status})` }, { status: 502 })
   }
 

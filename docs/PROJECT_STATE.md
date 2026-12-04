@@ -75,6 +75,7 @@ CLAUDE.md / GEMINI.md / QWEN.md — тонкие адаптеры к AGENTS.md
 | **Интеграции** | `web/src/server/integrations/` | Я.Диск (медиа-хранилище), VK (автоимпорт постов), DeepSeek (классификация), SARAFAN-gateway | вызываются хуками и таймером, не из фронта |
 | **Медиа** | `web/src/server/integrations/yandex-disk.ts`, `web/src/app/api/media/` | Я.Диск — первичное хранилище, локалка — TTL-кэш (30 дней) | proxy endpoint `/api/media/file/[id]` → Я.Диск; очистка — `gonba-media-cache.timer` |
 | **Я.Диск (клиент)** | `web/src/server/integrations/yandex-disk.ts`, `web/src/server/integrations/yandex-disk-gallery.ts` | **один** HTTP-клиент к Диску: токен + таймаут (15 с) + повтор (2); галерея ходит через него же, а не отдельным клиентом | зовут хуки `Media`, `/api/media/*`, `/api/yadisk/*`, `/yadisk-api/*`, галерея проектов; **тело-файл не переигрывается** — на повтор открывается свежий поток |
+| **Выбрасываемый ответ** | `web/src/server/http/releaseResponseBody.ts` | единственное место, где освобождается тело ответа, который мы **выбрасываем**: непрочитанное тело `Response` **держит сокет занятым** (в Node `fetch` — undici) | зовут клиент Я.Диска, клиент VK-шлюза, автосинк ВК, классификатор ВК и пять маршрутов (`/api/media/file/[id]`, `/yadisk-api/preview`, `/api/home-carousel/disk-images`, `/api/analytics-informer`, `endpoints/seed`); **без `server-only`** — модуль тянет цепочка `payload.config.ts → collections → yandex-disk.ts`; см. «Хрупкие места» |
 | **Предохранители (rate-limit)** | `web/src/server/rate-limit/fixedWindow.ts` | единый in-memory fixed-window счётчик запросов; две формы ответа под прежние вызовы (`rateLimit`, `checkRateLimit`) | зовут UGC-хуки, `/api/ugc/*`, `/api/bookings`, медиа-прокси, чат; **без `server-only`** — его тянет `payload.config.ts` |
 | **Доступ (роли и гейты)** | `web/src/server/auth/roles.ts`, `web/src/server/auth/requireRoles.ts`, `web/src/server/auth/requireAdmin.ts` | единая механика «есть ли у пользователя роль из набора» (`hasAnyRole`) + общий гейт маршрута `requireRoles` (401 «не вошёл» против 403 «не та роль») и `requireAdmin` — тонкая обёртка над ним (admin\|manager) | зовут API-маршруты, UGC-ownership, `jobs.access.run` в `payload.config.ts`, **и все правила `web/src/access/*`**; **набор ролей остаётся на своём месте** — у каждого гейта своя политика, и общий гейт их не двигает |
 | **Правила slug VK-постов** | `web/src/server/integrations/vkSlug.ts` | единственное место, где решено, как выглядит slug VK-поста: стабильный ключ `vk-<groupId>-<postId>`, текстовый суффикс (транслитерация), полный slug, якорный матч по семействам ключей | зовут автосинк (`server/integrations/vk-auto-sync.ts`) и ручную публикацию из очереди (`app/api/vk-import/queue/[id]/publish/route.ts`); **идентичность поста = ключ, а не текст** — см. «Хрупкие места» |
@@ -170,6 +171,31 @@ GitHub: push ──► ci.yml (web-quality) ──► workflow_run ──► dep
   (`releaseResponseBody` в `server/integrations/yandex-disk.ts`), счёт повторов, паузы
   и вид ответа прежние. Гарт — `tests/int/safe-maintenance-1246.int.spec.ts` (красный на
   откаченном фиксе: на отменённом потоке ответа).
+- **Правило освобождения живёт в одном файле — иначе его знает только один клиент.**
+  Проверено 05.12 (#1265): правило было применено ровно в одном клиенте (Я.Диск), и
+  потому **остальные клиенты и маршруты его молча не знали** — выбрасывали тело в
+  девяти местах, среди которых **публичная раздача медиа** (`/api/media/file/[id]` —
+  самый горячий маршрут сайта), клиент VK-шлюза (401/503 — штатные режимы отказа,
+  то есть утечка повторялась бы на каждом вызове в цикле автосинка) и автосинк ВК
+  (скачивание **каждого** фото каждого поста). Теперь помощник общий
+  (`server/http/releaseResponseBody.ts`, **без `server-only`** — его тянет цепочка
+  `payload.config.ts → collections → yandex-disk.ts`), а гарт обходит
+  `src/server`, `src/app/api`, `src/app/yadisk-api`, `src/endpoints` и требует: ветка
+  `!x.ok` либо читает тело **в этой ветке**, либо освобождает его
+  (`tests/int/safe-maintenance-1265.int.spec.ts`).
+- **Секрет, который наполняет комната КАРМАНА, читается по требованию — а не в
+  `const` на импорте.** vault-recovery наполняет `process.env` в `instrumentation.ts`
+  **уже после того, как модули могли захватить значение в константу**; модуль при
+  этом закеширован, то есть перечитывания не будет. Проверено 05.12 (#1265):
+  `SARAFAN_GATEWAY_KEY` читался так в клиенте VK-шлюза, тогда как три соседних
+  места читали ту же переменную **по требованию** — одна переменная, два способа
+  чтения. Расхождение стоило дорого: маршрут говорил «ключ есть», клиент — «ключа
+  нет», то есть источник создавался, а синк падал до перезапуска процесса. Правило
+  записано в проекте явно (`server/ugc/ugc.ts`, `utilities/getRequestIpHash.ts`,
+  `server/integrations/yandex-disk-config.ts`); гарт — «ключ не захватывается в
+  константу на импорте». **Не сделано:** `server/ugc/s3.ts` читает так же
+  `S3_ACCESS_KEY_ID`/`S3_SECRET_ACCESS_KEY` — там ещё надо перестроить кэш
+  S3-клиента под смену кредов, см. `docs/followups/next-steps.md`.
 - **Причина сбоя должна доезжать в том же виде, что и сетевой.** Фабрика тела запроса
   (файловый поток, который нельзя переиграть) — **часть попытки**: её сбой (нет файла,
   нет прав) — это сбой той же операции. Раньше она стояла вне `try/catch`, и ошибка
