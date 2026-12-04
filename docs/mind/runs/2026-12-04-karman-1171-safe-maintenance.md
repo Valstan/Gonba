@@ -10,9 +10,11 @@
 вообще можно было проверить тестом, а не «посмотреть в коде».
 **Промт:** КАРМАН #1171
 **Ветка / PR:** `refactor/safe-maintenance-1171-yandex-disk-rules` / **#396**
-(слит squash'ем: `_COMMIT_SHA_`; CI по PR — `_CI_PUSH_` (push) и `_CI_PR_`
-(pull_request), оба **success**; CI на `main` — `_CI_MAIN_` **success**;
-авто-деплой — `_CI_DEPLOY_` **success**; ветка слита и снесена)
+(слит squash'ем: `9f0ec87`; CI по PR — `47279972393` (push) и `47280046393`
+(pull_request), оба **success** (в каждом все 23 шага ✓); CI на `main` —
+`47280739385` **success**; авто-деплой — `47281256870` **success**: все шаги ✓,
+включая смоук-чеки — локальный `/api/health`, публичный CDN, контент-маркер на `/`
+(anti-stale-prerender). Ветка слита и снесена)
 
 ---
 
