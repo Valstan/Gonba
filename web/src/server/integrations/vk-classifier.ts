@@ -1,3 +1,4 @@
+import { releaseResponseBody } from '@/server/http/releaseResponseBody'
 import { readPositiveIntEnv } from '@/utilities/env'
 
 export type VkClassifierProject = {
@@ -279,7 +280,12 @@ export async function classifyVkPost(args: ClassifyArgs): Promise<VkClassificati
       }),
       signal: controller.signal,
     })
-    if (!response.ok) return fallback(args, `DeepSeek ответил HTTP ${response.status}; оставлена привязка источника.`)
+    if (!response.ok) {
+      // Ответ, который мы выбрасываем, — освобождаем: непрочитанное тело держит
+      // сокет занятым (см. `server/http/releaseResponseBody.ts`).
+      await releaseResponseBody(response)
+      return fallback(args, `DeepSeek ответил HTTP ${response.status}; оставлена привязка источника.`)
+    }
 
     const body = (await response.json()) as unknown
     const usage = extractUsage(body)

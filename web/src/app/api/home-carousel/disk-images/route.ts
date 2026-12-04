@@ -4,6 +4,7 @@ import configPromise from '@payload-config'
 import { getPayload } from 'payload'
 
 import { requireAdmin } from '@/server/auth/requireAdmin'
+import { releaseResponseBody } from '@/server/http/releaseResponseBody'
 import {
   fetchYandexFile,
   getYandexErrorFromResponse,
@@ -282,6 +283,9 @@ export async function POST(request: Request) {
 
     const fileRes = await fetchYandexFile(download.href)
     if (!fileRes.ok) {
+      // Ответ, который мы выбрасываем, — освобождаем: непрочитанное тело держит
+      // сокет занятым (см. `server/http/releaseResponseBody.ts`).
+      await releaseResponseBody(fileRes)
       return Response.json({ error: `Ошибка скачивания файла (${fileRes.status})` }, { status: 502 })
     }
     const buffer = Buffer.from(await fileRes.arrayBuffer())

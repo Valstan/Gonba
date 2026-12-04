@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 
+import { releaseResponseBody } from '@/server/http/releaseResponseBody'
 import { readYmCounterId } from '@/utilities/analytics'
 
 /**
@@ -53,7 +54,13 @@ export async function GET(): Promise<NextResponse> {
       `https://informer.yandex.ru/informer/${counterId}/${INFORMER_VARIANT}`,
       { cache: 'no-store', signal: AbortSignal.timeout(5000) },
     )
-    if (!upstream.ok) return png(TRANSPARENT_PNG, 'image/png', 60)
+    if (!upstream.ok) {
+      // Ответ, который мы выбрасываем, — освобождаем: непрочитанное тело держит
+      // сокет занятым (см. `server/http/releaseResponseBody.ts`). Информер дёргается
+      // на каждой странице, то есть отказ Метрики повторялся бы постоянно.
+      await releaseResponseBody(upstream)
+      return png(TRANSPARENT_PNG, 'image/png', 60)
+    }
 
     const body = Buffer.from(await upstream.arrayBuffer())
     const contentType = upstream.headers.get('content-type') || 'image/png'

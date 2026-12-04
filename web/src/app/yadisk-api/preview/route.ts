@@ -1,4 +1,5 @@
 import { requireAdmin } from '@/server/auth/requireAdmin'
+import { releaseResponseBody } from '@/server/http/releaseResponseBody'
 import {
   fetchYandexFile,
   getDownloadUrl,
@@ -26,6 +27,9 @@ export async function GET(request: Request) {
 
     const res = await fetchYandexFile(download.href)
     if (!res.ok || !res.body) {
+      // Ответ, который мы выбрасываем, — освобождаем: непрочитанное тело держит
+      // сокет занятым (см. `server/http/releaseResponseBody.ts`).
+      await releaseResponseBody(res)
       return Response.json({ error: `Не удалось загрузить файл (${res.status})` }, { status: 502 })
     }
 
