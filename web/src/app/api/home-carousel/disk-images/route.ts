@@ -10,6 +10,7 @@ import {
   getDownloadUrl,
   getPublicDownloadUrl,
   getYandexResource,
+  isYandexDiskTokenMissing,
   listYandexDiskFolder,
   normalizeApiPath,
   yandexDiskErrorResponse,
@@ -46,9 +47,6 @@ const isImageByNameOrMime = (name?: string, mime?: string) => {
   if ((mime || '').toLowerCase().startsWith('image/')) return true
   return IMAGE_EXT_RE.test(name || '')
 }
-
-const isTokenMissingError = (error: unknown) =>
-  error instanceof Error && error.message.includes('YANDEX_DISK_TOKEN is not configured')
 
 const isMissingDiskFolderError = (error: unknown) => {
   if (!(error instanceof YandexDiskError)) return false
@@ -169,7 +167,7 @@ export async function GET(request: Request) {
     try {
       diskImages = await listDiskImages(rootPath)
     } catch (error) {
-      if (isTokenMissingError(error) || isMissingDiskFolderError(error)) {
+      if (isYandexDiskTokenMissing(error) || isMissingDiskFolderError(error)) {
         return Response.json({ docs: fromMediaDocs(mediaDocs) })
       }
       // Разбор отказа Диска — общий (`yandexDiskErrorResponse`); у этого
@@ -194,7 +192,7 @@ export async function GET(request: Request) {
 
     return Response.json({ docs })
   } catch (error) {
-    if (isTokenMissingError(error)) {
+    if (isYandexDiskTokenMissing(error)) {
       return Response.json({ error: (error as Error).message }, { status: 503 })
     }
     return Response.json({ error: (error as Error).message }, { status: 500 })
@@ -323,7 +321,7 @@ export async function POST(request: Request) {
       },
     })
   } catch (error) {
-    if (isTokenMissingError(error)) {
+    if (isYandexDiskTokenMissing(error)) {
       return Response.json({ error: (error as Error).message }, { status: 503 })
     }
     // Разбор отказа Диска — общий (`yandexDiskErrorResponse`); у этого
