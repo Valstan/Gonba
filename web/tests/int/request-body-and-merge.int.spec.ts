@@ -48,9 +48,11 @@ describe('readIntegerId', () => {
     expect(readIntegerId(undefined)).toBeNull()
   })
 
-  it('ноль и отрицательное возвращаются как есть — решение принимает вызывающий', () => {
-    expect(readIntegerId(0)).toBe(0)
-    expect(readIntegerId(-5)).toBe(-5)
+  it('ноль и отрицательное → null (промт КАРМАНА #1204)', () => {
+    // Раньше эти значения возвращались как есть, а гвард вызывающего `if (!id)`
+    // отсекал ноль и **не** отсекал отрицательные: `-5` доезжал до БД как id.
+    expect(readIntegerId(0)).toBeNull()
+    expect(readIntegerId(-5)).toBeNull()
   })
 })
 

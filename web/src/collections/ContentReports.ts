@@ -6,6 +6,7 @@ import { anyone } from '../access/anyone'
 import { applyContentReport } from '../server/ugc/hooks/applyContentReport'
 import { rateLimitReport } from '../server/ugc/hooks/rateLimitReport'
 import { stampIpHash } from '../server/ugc/hooks/stampIpHash'
+import { UGC_REPORT_TARGET_OPTIONS } from '../server/ugc/ugc'
 
 // Жалобы на контент ленты (предохранитель постмодерации). Цель — публикация или
 // комментарий (targetType + targetId, полиморфно, не Payload-relationship). afterChange
@@ -35,10 +36,7 @@ export const ContentReports: CollectionConfig<'content-reports'> = {
       type: 'select',
       label: 'Тип цели',
       required: true,
-      options: [
-        { label: 'Публикация', value: 'submission' },
-        { label: 'Комментарий', value: 'comment' },
-      ],
+      options: UGC_REPORT_TARGET_OPTIONS,
     },
     { name: 'targetId', type: 'number', label: 'ID цели', required: true, min: 1 },
     { name: 'reason', type: 'textarea', label: 'Причина', maxLength: 500 },
