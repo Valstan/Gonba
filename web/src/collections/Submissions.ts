@@ -6,7 +6,7 @@ import { anyone } from '../access/anyone'
 import { publicVisibleOrStaff } from '../access/publicVisibleOrStaff'
 import { rateLimitSubmission } from '../server/ugc/hooks/rateLimitSubmission'
 import { stampSubmissionMeta } from '../server/ugc/hooks/stampSubmissionMeta'
-import { UGC_MAX_AUTHOR, UGC_MAX_CAPTION, UGC_MAX_FILES } from '../server/ugc/ugc'
+import { UGC_KIND_OPTIONS, UGC_MAX_AUTHOR, UGC_MAX_CAPTION, UGC_MAX_FILES, UGC_STATUS_OPTIONS } from '../server/ugc/ugc'
 
 // «Народная лента» (UGC): фото/видео, снятые посетителями и выложенные прямо на сайте.
 // Портировано из Sabantuy (docs/plans/sabantuy-borrowings.md, этап 1; фазы фестиваля
@@ -54,10 +54,7 @@ export const Submissions: CollectionConfig<'submissions'> = {
       type: 'select',
       label: 'Тип',
       required: true,
-      options: [
-        { label: 'Фото', value: 'photo' },
-        { label: 'Видео', value: 'video' },
-      ],
+      options: UGC_KIND_OPTIONS,
     },
     {
       name: 'objectKey',
@@ -96,10 +93,7 @@ export const Submissions: CollectionConfig<'submissions'> = {
           type: 'select',
           label: 'Тип',
           required: true,
-          options: [
-            { label: 'Фото', value: 'photo' },
-            { label: 'Видео', value: 'video' },
-          ],
+          options: UGC_KIND_OPTIONS,
         },
         { name: 'objectKey', type: 'text', label: 'Ключ объекта (S3)', required: true },
         { name: 'posterKey', type: 'text', label: 'Ключ постера видео (S3)' },
@@ -133,11 +127,7 @@ export const Submissions: CollectionConfig<'submissions'> = {
         create: adminOrEditorField,
         update: adminOrEditorField,
       },
-      options: [
-        { label: 'Видно', value: 'visible' },
-        { label: 'Скрыто', value: 'hidden' },
-        { label: 'Удалено', value: 'removed' },
-      ],
+      options: UGC_STATUS_OPTIONS,
       admin: { position: 'sidebar' },
     },
     {

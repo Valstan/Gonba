@@ -3,6 +3,7 @@ import { getPayload } from 'payload'
 
 import { requireAdmin } from '@/server/auth/requireAdmin'
 import { hasAnyRole, VK_IMPORT_QUEUE_ROLES } from '@/server/auth/roles'
+import { readQueueId } from '@/server/vk-import/queueId'
 
 type QueueDoc = {
   id: number
@@ -39,8 +40,16 @@ export async function POST(request: Request, context: QueueRouteContext) {
   }
 
   const { id } = await context.params
-  const queueId = Number(id)
-  if (!Number.isFinite(queueId) || queueId <= 0) {
+  // id записи очереди — положительное целое, по общему правилу очереди
+  // (`server/vk-import/queueId.ts` → `readPositiveInt`). Правило — то же, что в
+  // `/publish`: раньше здесь стояла его копия (`Number(id)` +
+  // `Number.isFinite(...)`), а это **не проверка числа** — `Number.isFinite(1.5)`
+  // истина, поэтому дробный сегмент проходил гвард и доезжал до БД
+  // (`where "vk_import_queue"."id" = $1` по колонке `serial`/`integer`) →
+  // Postgres отвечал «неверный синтаксис для типа integer: "1.5"» (замер
+  // 04.12, `22P02`) → **500 вместо 400**. Текст и код отказа прежние.
+  const queueId = readQueueId(id)
+  if (queueId === null) {
     return Response.json({ error: 'Invalid queue id' }, { status: 400 })
   }
 

@@ -1,5 +1,3 @@
-import { createHash } from 'node:crypto'
-
 import { APIError } from 'payload'
 
 import { extractClientIp } from '@/utilities/clientIp'
@@ -16,6 +14,40 @@ export const UGC_KINDS = ['photo', 'video'] as const
 export const UGC_STATUSES = ['visible', 'hidden', 'removed'] as const
 
 export type UgcKind = (typeof UGC_KINDS)[number]
+export type UgcStatus = (typeof UGC_STATUSES)[number]
+
+/**
+ * Подписи значений — **в одном месте** (промт КАРМАНА #1204).
+ *
+ * Почему не литералы в коллекциях: набор допустимых значений объявлен здесь
+ * (`UGC_KINDS`, `UGC_STATUSES`), а коллекции писали те же значения **своими
+ * копиями** в `options` полей. Добавление нового вида/статуса требовало помнить
+ * и про набор, и про копию — забыть про копию можно было молча, и тогда админка
+ * предлагала бы значение, которого нет в наборе (или наоборот).
+ *
+ * Теперь `options` **выводится** из набора: `Record<UgcKind, string>` требует
+ * подпись для **каждого** значения (пропуск — ошибка компиляции), а `map` по
+ * набору гарантирует, что в `options` попадут ровно те значения и **в том же
+ * порядке**, что и в наборе. Значит и набор значений админки, и порядок
+ * выпадающих списков — прежние.
+ */
+const UGC_KIND_LABELS: Record<UgcKind, string> = { photo: 'Фото', video: 'Видео' }
+const UGC_STATUS_LABELS: Record<UgcStatus, string> = {
+  visible: 'Видно',
+  hidden: 'Скрыто',
+  removed: 'Удалено',
+}
+
+/** Опции поля «Тип» (публикация и её файлы) — из общего набора видов. */
+export const UGC_KIND_OPTIONS: { label: string; value: UgcKind }[] = UGC_KINDS.map((value) => ({
+  label: UGC_KIND_LABELS[value],
+  value,
+}))
+
+/** Опции поля «Статус» — из общего набора статусов. */
+export const UGC_STATUS_OPTIONS: { label: string; value: UgcStatus }[] = UGC_STATUSES.map(
+  (value) => ({ label: UGC_STATUS_LABELS[value], value }),
+)
 
 /** Вид файла известен? ('photo' | 'video') — иначе цель/файл неизвестны. */
 export const isUgcKind = (value: unknown): value is UgcKind =>
@@ -127,9 +159,25 @@ export function hashIp(ip: string): string {
 /** Заголовок с браузерным токеном владельца (строчными — Headers.get регистр-независим). */
 export const OWNER_TOKEN_HEADER = 'x-ugc-owner'
 
-/** Необратимый хеш токена владельца (привязка контента к браузеру/аккаунту, не PII). */
+/**
+ * Необратимый хеш токена владельца (привязка контента к браузеру/аккаунту, не PII).
+ *
+ * **Через общий примитив (промт КАРМАНА #1204).** Раньше хеш считался здесь же,
+ * вторым кодом: `sha256("owner:" + salt + ":" + token)`. Примитив в
+ * `utilities/hash.ts` считает `sha256(salt + ":" + value)` — то есть тот же
+ * алгоритм, но **соль на первом месте**. Совпадение достигается, если соль
+ * передать примитиву вместе с префиксом: `hashWithSalt("owner:" + salt, token)`
+ * даёт **побайтово тот же** хеш (замер: `EQUAL: true`), поэтому уже лежащие в
+ * базе `ownerHash` остаются валидными и владение контентом не ломается.
+ *
+ * Зачем: примитив объявлен **единственным** местом, где считается sha256+усечение,
+ * и специально оговаривает, что расхождение формата «тихо ломает дедуп в другом»
+ * месте. Два кода одного примитива — ровно тот риск: правка примитива (длина
+ * усечения, другой digest) изменила бы owner-хеш **только в UGC**, и владение
+ * «моё/не моё» сломалось бы без единой ошибки в логах.
+ */
 export function hashOwner(token: string): string {
-  return createHash('sha256').update(`owner:${resolveSalt('UGC_OWNER_SALT')}:${token}`).digest('hex').slice(0, 32)
+  return hashWithSalt(`owner:${resolveSalt('UGC_OWNER_SALT')}`, token)
 }
 
 /** Токен владельца из заголовка (минимальная валидация: UUID-подобная длина). */
@@ -176,6 +224,22 @@ export type UgcTargetCollection = (typeof UGC_REPORT_TARGET_COLLECTIONS)[UgcRepo
 export const isUgcReportTarget = (value: unknown): value is UgcReportTarget =>
   typeof value === 'string' && (UGC_REPORT_TARGETS as readonly string[]).includes(value)
 
+/**
+ * Подписи целей жалоб — в одном месте (промт КАРМАНА #1204).
+ *
+ * `Record<UgcReportTarget, string>` требует подпись для **каждой** цели из
+ * `UGC_REPORT_TARGETS`, а `options` выводится из набора — значит набор допустимых
+ * целей, подписи в админке и карта «цель → коллекция» не могут разойтись.
+ */
+const UGC_REPORT_TARGET_LABELS: Record<UgcReportTarget, string> = {
+  submission: 'Публикация',
+  comment: 'Комментарий',
+}
+
+/** Опции поля «Тип цели» жалобы — из общего набора целей. */
+export const UGC_REPORT_TARGET_OPTIONS: { label: string; value: UgcReportTarget }[] =
+  UGC_REPORT_TARGETS.map((value) => ({ label: UGC_REPORT_TARGET_LABELS[value], value }))
+
 // Управляющие символы (кроме \t=09, \n=0A) — вырезаем из пользовательского текста.
 // Строка-форма RegExp с \u-escape (не литеральные control-символы в исходнике).
 const CONTROL_CHARS = new RegExp('[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]', 'g')
@@ -194,12 +258,21 @@ export function clampText(v: unknown, max: number): string | undefined {
 
 /** id из значения relationship-поля Payload (число-id или populated-объект). */
 export function relId(v: unknown): number | undefined {
-  if (typeof v === 'number') return v
-  if (v && typeof v === 'object' && 'id' in v) {
-    const id = (v as { id: unknown }).id
-    return typeof id === 'number' ? id : undefined
-  }
-  return undefined
+  const raw =
+    typeof v === 'number'
+      ? v
+      : v && typeof v === 'object' && 'id' in v
+        ? (v as { id: unknown }).id
+        : undefined
+  if (typeof raw !== 'number') return undefined
+  // Положительное целое — по канону проекта (docs/PROJECT_STATE.md → «Разбор
+  // входа»): id в БД — `serial` (`integer`), и Payload проверяет формат
+  // (`isValidID`: «число и не NaN»), то есть `1.5` проверку проходит и уходит в
+  // запрос к БД, где Postgres отвечает ошибкой типа. Раньше `relId` пропускал
+  // ноль, отрицательные и дробные значения, а гвард вызывающего (`if (!id)`)
+  // отсекал только ноль — то есть `-5` и `1.5` доезжали до хранилища (промт
+  // КАРМАНА #1204).
+  return Number.isSafeInteger(raw) && raw > 0 ? raw : undefined
 }
 
 // --- Лимит частоты UGC по IP: одно место на пять предохранителей ---

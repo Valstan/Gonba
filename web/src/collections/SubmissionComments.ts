@@ -7,6 +7,7 @@ import { publicVisibleOrStaff } from '../access/publicVisibleOrStaff'
 import { rateLimitComment } from '../server/ugc/hooks/rateLimitComment'
 import { recountComments } from '../server/ugc/hooks/recount'
 import { stampSubmissionMeta } from '../server/ugc/hooks/stampSubmissionMeta'
+import { UGC_STATUS_OPTIONS } from '../server/ugc/ugc'
 
 // Комментарии к публикациям «Народной ленты». Постмодерация (как submissions): виден
 // сразу, персонал скрывает/удаляет в /admin, жалобы → авто-скрытие на пороге.
@@ -52,11 +53,7 @@ export const SubmissionComments: CollectionConfig<'submission-comments'> = {
         create: adminOrEditorField,
         update: adminOrEditorField,
       },
-      options: [
-        { label: 'Видно', value: 'visible' },
-        { label: 'Скрыто', value: 'hidden' },
-        { label: 'Удалено', value: 'removed' },
-      ],
+      options: UGC_STATUS_OPTIONS,
       admin: { position: 'sidebar' },
     },
     {

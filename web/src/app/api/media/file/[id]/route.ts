@@ -11,6 +11,7 @@ import { fetchYandexFile, getDownloadUrl, YandexDiskError } from '@/server/integ
 import { findByIdOrNull } from '@/server/payload/findById'
 import { readPositiveIntEnv } from '@/utilities/env'
 import { getRequestIpHash } from '@/utilities/getRequestIpHash'
+import { readPositiveInt } from '@/utilities/numbers'
 
 /**
  * Media file proxy endpoint.
@@ -168,13 +169,33 @@ export async function GET(request: Request, { params }: RouteParams) {
     return Response.json({ error: 'Missing id' }, { status: 400 })
   }
 
+  // id — положительное целое, по общему канону разбора входа (`readPositiveInt`).
+  //
+  // **Что было сломано.** id из пути уходил в `findByIdOrNull` **как есть** — то
+  // есть строкой, без проверки. Payload проверяет формат id только на «это
+  // число и не NaN» (`isValidID`), а `1.5` этому правилу соответствует, поэтому
+  // дробный сегмент **доезжал до БД**: `where "media"."id" = $1` по колонке
+  // `serial` (`integer`) → Postgres отвечает «неверный синтаксис для типа
+  // integer: "1.5"» (замер 04.12, `22P02`) → **500 на публичном маршруте
+  // раздачи медиа**. Канон проекта требует обратного: «край = 400, а не 500».
+  //
+  // Нечисловые сегменты (`abc`) Payload отвергал сам (404 «нет документа»), но
+  // дробные проскакивали — правило «это id» нигде не было записано, его заменял
+  // неявный формат Payload. Теперь правило одно и явное: id = положительное
+  // целое; всё прочее — 400, как у соседних медиа-маршрутов (`/api/media/usage`,
+  // `/api/media/force-delete`). Для валидных id поведение прежнее.
+  const mediaId = readPositiveInt(id)
+  if (mediaId === null) {
+    return Response.json({ error: 'Invalid id' }, { status: 400 })
+  }
+
   const payload = await getPayload({ config: configPromise })
 
   // Skip our own afterRead Yandex-url-rewrite so we get raw fields.
   // `findByIdOrNull` отдаёт null только когда документа нет; сбой БД пробрасывается
   // (раньше любой catch превращался в «Media not found» — обрыв хранилища выглядел
   // как отсутствие файла).
-  const doc = await findByIdOrNull<MediaDoc>(payload, 'media', id, {
+  const doc = await findByIdOrNull<MediaDoc>(payload, 'media', mediaId, {
     context: { skipYandexCheck: true },
   })
   if (!doc || !doc.filename) {

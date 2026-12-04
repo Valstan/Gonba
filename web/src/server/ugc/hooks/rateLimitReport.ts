@@ -12,6 +12,7 @@ import {
   UGC_REPORT_TARGET_COLLECTIONS,
 } from '../ugc'
 import { assertVisibleTarget } from './ugcHelpers'
+import { readPositiveInt } from '@/utilities/numbers'
 
 // Жалоба на публикацию/комментарий (POST /api/content-reports). Анонимно. Хук:
 // rate-limit + валидация цели (существует и видима) + дедуп (одна жалоба на
@@ -45,8 +46,25 @@ export const rateLimitReport: CollectionBeforeValidateHook = async ({ data, oper
   if (!isUgcReportTarget(targetType)) {
     throw new APIError('Неизвестный тип цели.', 400)
   }
-  const targetId = Number(data.targetId)
-  if (!Number.isInteger(targetId) || targetId < 1) throw new APIError('Некорректная цель.', 400)
+  // id цели — положительное целое, по общему канону разбора входа
+  // (`readPositiveInt`: «число или числовая строка — это id, остальное — нет»).
+  //
+  // **Что было сломано.** Здесь стояло `Number(data.targetId)` — а это **не
+  // проверка числа**: `Number(true) === 1`, `Number([5]) === 5`. То есть тело
+  // `{"targetType":"submission","targetId":true}` проходило гвард как «жалоба
+  // на публикацию #1»: хук проверял видимость **чужой** публикации, а дальше
+  // Payload принимал `true` как число (его `isNumber` — это `!Number.isNaN(Number(v))`,
+  // а `Number(true)` — 1, не `NaN`) и клал булево в numeric-колонку →
+  // Postgres отвечал «неверный синтаксис для типа numeric: "true"» (замер
+  // 04.12, `22P02`) → **500 на публичном анонимном маршруте**. А если публикации
+  // #1 нет — отказ «Публикация не найдена» (404), то есть мусор на входе
+  // выглядел как «нет такой публикации».
+  //
+  // Теперь мусор отвергается на входе — 400 «Некорректная цель.», как и прежде
+  // для нуля, отрицательного и дробного. Числовая строка принимается, как и
+  // раньше (Payload такие значения сам приводит к числу).
+  const targetId = readPositiveInt(data.targetId)
+  if (targetId === null) throw new APIError('Некорректная цель.', 400)
 
   const collection = UGC_REPORT_TARGET_COLLECTIONS[targetType]
   await assertVisibleTarget(req, collection, targetId)
