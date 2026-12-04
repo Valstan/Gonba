@@ -148,6 +148,35 @@ const destroyBody = (body: unknown) => {
 }
 
 /**
+ * Освобождает тело ответа, который мы **выбрасываем**.
+ *
+ * **Почему это не «мелочь».** Тело `Response`, которое не прочитано, **держит
+ * сокет занятым**: в Node `fetch` (undici) ответ живёт, пока тело не дочитано
+ * или не отменено. Раньше ответ с повторяемым статусом (408/429/500/502/503/504)
+ * просто выбрасывался — и вместе с ним оставалось **одно занятое соединение** с
+ * Диском на каждое повторение. Чем больше повторов, тем больше занятых сокетов,
+ * а когда пул исчерпан, следующие запросы к Диску встают в очередь (и висят).
+ * То есть отказ Диска — ровно та ситуация, в которой клиент повторяет, — хуже
+ * всего и подводит сам клиент.
+ *
+ * **Что меняется.** Ровно одно: выбрасываемый ответ **освобождается**. Счёт
+ * повторов, паузы, адреса, методы и вид ответа наружу — прежние.
+ */
+const releaseResponseBody = async (res: Response): Promise<void> => {
+  try {
+    if (res.body) {
+      await res.body.cancel()
+      return
+    }
+    // Ответ без тела (204/HEAD) — освобождать нечего, но «съесть» его всё равно
+    // нужно: иначе он остаётся непрочитанным.
+    await res.arrayBuffer()
+  } catch {
+    // Тело уже недоступно (уже прочитано или оборвано) — освобождать нечего.
+  }
+}
+
+/**
  * Запрос к Яндекс.Диску с таймаутом и повтором.
  *
  * **Тело, которое нельзя переиграть, передаётся фабрикой, а не готовым
@@ -175,8 +204,23 @@ const withRetry = async (
   for (let attempt = 0; attempt <= DEFAULT_RETRIES; attempt += 1) {
     const controller = new AbortController()
     const timeout = setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS)
+
     // Тело-файл нельзя переиграть → на каждой попытке берём СВЕЖЕЕ.
-    const body = createBody ? createBody() : init.body
+    //
+    // Фабрика тела — **часть попытки**, и её сбой (нет файла, нет прав на
+    // чтение) — это сбой той же операции. Раньше фабрика стояла ВНЕ try/catch,
+    // и ошибка уходила наружу сырым `ENOENT: no such file or directory` — без
+    // слова «upload» и без указания, что именно сломалось: оператор видел
+    // текст Node, а не причину отказа клиента. Теперь причина доезжает в том
+    // же виде, что и сетевой сбой (см. конец функции).
+    let body: BodyInit | null | undefined
+    try {
+      body = createBody ? createBody() : init.body
+    } catch (error) {
+      clearTimeout(timeout)
+      const cause = error instanceof Error ? error.message : String(error ?? 'Unknown error')
+      throw new YandexDiskError(`${operation}: request failed — ${cause}`, 0, cause)
+    }
 
     try {
       const res = await fetch(url, {
@@ -196,6 +240,11 @@ const withRetry = async (
       if (!shouldRetryStatus(res.status) || attempt === DEFAULT_RETRIES) {
         return res
       }
+
+      // Ответ, который мы выбрасываем, — освобождаем. Иначе он держит сокет
+      // занятым (см. `releaseResponseBody`), и каждый повтор оставлял бы после
+      // себя одно занятое соединение с Диском.
+      await releaseResponseBody(res)
     } catch (error) {
       clearTimeout(timeout)
       destroyBody(body)
@@ -219,10 +268,36 @@ const withRetry = async (
   throw new YandexDiskError(`${operation}: request failed — ${message}`, 0, message)
 }
 
+/**
+ * Текст отказа «токен Диска не задан» — **объявлен в одном файле проекта**.
+ *
+ * **Почему это отдельная константа, а не просто строка в `getHeaders`.**
+ * Ошибку рождает клиент, а **узнавать** её приходится в маршрутах: без токена
+ * админский маршрут должен тихо откатиться на список медиа, а не упасть в 500.
+ * Связка «клиент бросил ↔ маршрут узнал» держалась на ТЕКСТЕ ошибки, и этот текст
+ * был написан **в двух файлах** (`app/api/home-carousel/disk-images/route.ts` —
+ * копия предиката, и сам клиент). Правка текста в клиенте (например, «is not
+ * set» вместо «is not configured») молча ломала распознавание: вместо тихого
+ * отката админка получала 500, и никто бы не узнал почему.
+ *
+ * Теперь **распознаёт сам клиент** (`isYandexDiskTokenMissing`), а маршрут берёт
+ * его готовым.
+ */
+export const YANDEX_DISK_TOKEN_MISSING = 'YANDEX_DISK_TOKEN is not configured'
+
+/**
+ * Отказ «токен Диска не задан» — распознавание **по правилу клиента**.
+ *
+ * Форма отказа прежняя: обычный `Error` с тем же текстом (его показывают
+ * оператору и маршруты), меняется только то, где живёт правило распознавания.
+ */
+export const isYandexDiskTokenMissing = (error: unknown): boolean =>
+  error instanceof Error && error.message.includes(YANDEX_DISK_TOKEN_MISSING)
+
 const getHeaders = () => {
   const token = process.env.YANDEX_DISK_TOKEN
   if (!token) {
-    throw new Error('YANDEX_DISK_TOKEN is not configured')
+    throw new Error(YANDEX_DISK_TOKEN_MISSING)
   }
 
   return {
@@ -238,6 +313,19 @@ const getHeaders = () => {
  * без повтора. Итог: зависшее соединение с Диском висело бесконечно (SSR
  * ждал), а разовый сетевой сбой ронял галерею там, где остальные вызовы
  * Диска спокойно переживали его повтором.
+ *
+ * **Теперь это действительно единственная точка входа для API Диска.**
+ * Раньше `yandexFetch` пользовался ровно один вызывающий (галерея), а все
+ * остальные вызовы модуля писали `withRetry(url, { headers: getHeaders() }, …)`
+ * **вручную** — то есть «клиент Диска» был размазан по модулю: правило «токен
+ * подставляется и имеет приоритет над заголовком вызывающего» гарантировалось
+ * только галерее, а остальные двенадцать мест получали заголовок обходным
+ * путём. Теперь все они идут через `yandexFetch` — адреса, методы, таймаут,
+ * повтор и заголовок прежние, меняется только то, где они берутся.
+ *
+ * Исключение — **presigned-загрузка** (`uploadLocalFileToYandex`): её адрес уже
+ * подписан, и OAuth-заголовок туда **не нужен** (и не должен утекать на чужой
+ * хост). Поэтому она зовёт нижний уровень `withRetry` напрямую.
  *
  * Текст ошибки про отсутствующий токен остаётся прежним
  * ('YANDEX_DISK_TOKEN is not configured'), чтобы вызывающие, которые показывают
@@ -391,7 +479,7 @@ export const listYandexDisk = async (path = '/') => {
       ].join(','),
     )
 
-    const res = await withRetry(url.toString(), { headers: getHeaders() }, 'Yandex Disk list')
+    const res = await yandexFetch(url.toString(), {}, 'Yandex Disk list')
     if (!res.ok) {
       const body = await res.text()
       throw new YandexDiskError(`Yandex Disk list failed: ${res.status}`, res.status, body)
@@ -459,7 +547,7 @@ export const listYandexDiskFolder = async (path = '/', offset = 0, limit = 200) 
     ].join(','),
   )
 
-  const res = await withRetry(url.toString(), { headers: getHeaders() }, 'Yandex Disk list folder')
+  const res = await yandexFetch(url.toString(), {}, 'Yandex Disk list folder')
   if (!res.ok) {
     const body = await res.text()
     throw new YandexDiskError(`Yandex Disk list failed: ${res.status}`, res.status, body)
@@ -571,7 +659,7 @@ export const getYandexResource = async (pathOrId: string, fields?: string[]) => 
     url.searchParams.set('fields', fields.join(','))
   }
 
-  const res = await withRetry(url.toString(), { headers: getHeaders() }, 'Yandex Disk get resource')
+  const res = await yandexFetch(url.toString(), {}, 'Yandex Disk get resource')
   if (!res.ok) {
     const body = await res.text()
     throw new YandexDiskError(`Yandex Disk get resource failed: ${res.status}`, res.status, body)
@@ -596,11 +684,10 @@ export const publishYandexResource = async (path: string) => {
   const url = new URL(`${API_BASE}/resources/publish`)
   url.searchParams.set('path', resolveDiskPath(path))
 
-  const res = await withRetry(
+  const res = await yandexFetch(
     url.toString(),
     {
       method: 'PUT',
-      headers: getHeaders(),
     },
     'Yandex Disk publish',
   )
@@ -617,11 +704,10 @@ const createYandexFolderFull = async (fullPath: string) => {
   const url = new URL(`${API_BASE}/resources`)
   url.searchParams.set('path', fullPath)
 
-  const res = await withRetry(
+  const res = await yandexFetch(
     url.toString(),
     {
       method: 'PUT',
-      headers: getHeaders(),
     },
     'Yandex Disk create folder',
   )
@@ -664,11 +750,10 @@ export const deleteYandexResource = async (path: string) => {
   url.searchParams.set('path', resolveResourcePathOrId(path))
   url.searchParams.set('permanently', 'true')
 
-  const res = await withRetry(
+  const res = await yandexFetch(
     url.toString(),
     {
       method: 'DELETE',
-      headers: getHeaders(),
     },
     'Yandex Disk delete',
   )
@@ -686,11 +771,10 @@ export const moveYandexResource = async (from: string, to: string) => {
   url.searchParams.set('from', resolveDiskPath(from))
   url.searchParams.set('path', resolveDiskPath(to))
 
-  const res = await withRetry(
+  const res = await yandexFetch(
     url.toString(),
     {
       method: 'POST',
-      headers: getHeaders(),
     },
     'Yandex Disk move',
   )
@@ -708,11 +792,10 @@ export const copyYandexResource = async (from: string, to: string) => {
   url.searchParams.set('from', resolveDiskPath(from))
   url.searchParams.set('path', resolveDiskPath(to))
 
-  const res = await withRetry(
+  const res = await yandexFetch(
     url.toString(),
     {
       method: 'POST',
-      headers: getHeaders(),
     },
     'Yandex Disk copy',
   )
@@ -730,7 +813,7 @@ export const getUploadUrl = async (path: string, overwrite = true) => {
   url.searchParams.set('path', resolveDiskPath(path))
   url.searchParams.set('overwrite', overwrite ? 'true' : 'false')
 
-  const res = await withRetry(url.toString(), { headers: getHeaders() }, 'Yandex Disk upload URL')
+  const res = await yandexFetch(url.toString(), {}, 'Yandex Disk upload URL')
   if (!res.ok) {
     const body = await res.text()
     throw new YandexDiskError(`Yandex Disk upload URL failed: ${res.status}`, res.status, body)
@@ -743,7 +826,7 @@ export const getDownloadUrl = async (path: string) => {
   const url = new URL(`${API_BASE}/resources/download`)
   url.searchParams.set('path', resolveDiskPath(path))
 
-  const res = await withRetry(url.toString(), { headers: getHeaders() }, 'Yandex Disk download URL')
+  const res = await yandexFetch(url.toString(), {}, 'Yandex Disk download URL')
   if (!res.ok) {
     const body = await res.text()
     throw new YandexDiskError(`Yandex Disk download URL failed: ${res.status}`, res.status, body)
@@ -759,9 +842,9 @@ export const getPublicDownloadUrl = async (publicKey: string, path?: string) => 
     url.searchParams.set('path', path)
   }
 
-  const res = await withRetry(
+  const res = await yandexFetch(
     url.toString(),
-    { headers: getHeaders() },
+    {},
     'Yandex Disk public download URL',
   )
   if (!res.ok) {
@@ -782,7 +865,7 @@ export const getPublicResource = async (publicKey: string, fields?: string[], pa
     url.searchParams.set('fields', fields.join(','))
   }
 
-  const res = await withRetry(url.toString(), { headers: getHeaders() }, 'Yandex Disk public resource')
+  const res = await yandexFetch(url.toString(), {}, 'Yandex Disk public resource')
   if (!res.ok) {
     const body = await res.text()
     throw new YandexDiskError(`Yandex Disk public resource failed: ${res.status}`, res.status, body)
@@ -813,6 +896,8 @@ export const uploadLocalFileToYandex = async (sourcePath: string, targetPath: st
     throw new Error('Yandex Disk upload URL is missing')
   }
 
+  // Presigned-ссылка уже подписана: OAuth-заголовок туда не нужен (и не должен
+  // утекать на сторонний хост), поэтому нижний уровень повтора зовётся напрямую.
   const res = await withRetry(
     upload.href,
     {

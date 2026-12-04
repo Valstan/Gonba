@@ -35,7 +35,7 @@ import { translations } from '@payloadcms/translations/all'
 import { getServerSideURL } from './utilities/getURL'
 import { readPositiveIntEnv } from './utilities/env'
 import { hasAnyRole } from './server/auth/roles'
-import { cleanupYandexTrash } from './server/integrations/yandex-disk'
+import { cleanupYandexTrash, YANDEX_DISK_TOKEN_MISSING } from './server/integrations/yandex-disk'
 import { yandexTrashRetentionDays } from './server/integrations/yandex-disk-config'
 import { syncAllVkSources } from './server/integrations/vk-auto-sync'
 
@@ -67,7 +67,9 @@ export default buildConfig({
     if ((globalThis as Record<string, unknown>)[globalKey]) return
 
     if (!process.env.YANDEX_DISK_TOKEN) {
-      payload.logger.info('Yandex trash cleanup is disabled: YANDEX_DISK_TOKEN is not configured')
+      // Текст отказа «токен не задан» — из клиента Диска (объявлен в одном
+      // месте проекта), чтобы сообщение в логе и сообщение клиента совпадали.
+      payload.logger.info(`Yandex trash cleanup is disabled: ${YANDEX_DISK_TOKEN_MISSING}`)
       return
     }
 
