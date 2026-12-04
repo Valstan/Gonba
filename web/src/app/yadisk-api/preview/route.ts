@@ -1,5 +1,9 @@
 import { requireAdmin } from '@/server/auth/requireAdmin'
-import { getDownloadUrl, normalizeApiPath, YandexDiskError } from '@/server/integrations/yandex-disk'
+import {
+  getDownloadUrl,
+  normalizeApiPath,
+  yandexDiskErrorResponse,
+} from '@/server/integrations/yandex-disk'
 
 export async function GET(request: Request) {
   const auth = await requireAdmin(request)
@@ -32,9 +36,7 @@ export async function GET(request: Request) {
       },
     })
   } catch (error) {
-    if (error instanceof YandexDiskError) {
-      return Response.json({ error: error.message, details: error.body }, { status: error.status })
-    }
-    return Response.json({ error: (error as Error).message }, { status: 500 })
+    // Разбор отказа Диска в JSON — общий (`yandexDiskErrorResponse`).
+    return yandexDiskErrorResponse(error)
   }
 }

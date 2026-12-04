@@ -25,6 +25,10 @@ export function LentaCamera({
   const recorderRef = useRef<MediaRecorder | null>(null)
   const chunksRef = useRef<Blob[]>([])
   const timerRef = useRef<number | null>(null)
+  // Счётчик секунд записи — в ref, а не только в состоянии: его читает таймер
+  // (вне апдейтера React), и держать его в состоянии означало бы либо
+  // побочный эффект в апдейтере, либо рассинхрон из-за запоздалого рендера.
+  const secondsRef = useRef(0)
 
   // Жива ли ещё камера? Флаг для асинхронных callback'ов: и снимок
   // (`canvas.toBlob`), и остановка записи (`rec.onstop`) срабатывают уже ПОСЛЕ
@@ -139,13 +143,21 @@ export function LentaCamera({
     recorderRef.current = rec
     rec.start()
     setStatus('recording')
+    secondsRef.current = 0
     setSeconds(0)
     timerRef.current = window.setInterval(() => {
-      setSeconds((s) => {
-        const n = s + 1
-        if (n >= CLIENT_MAX_VIDEO_SEC) stopRec()
-        return n
-      })
+      // Счётчик живёт в ref, а в состояние кладётся **значение**, не функция:
+      // апдейтер React обязан быть чистым, а `stopRec()` — это побочный эффект
+      // (снимает таймер и останавливает запись), и он вызывается изнутри
+      // апдейтера. React вызывает апдейтер дважды (StrictMode) и может
+      // вызвать его при отменённом рендере — то есть побочный эффект выполнялся
+      // бы в непредсказуемый момент, а запись могла остановиться сама, оставив
+      // экран в состоянии «идёт запись». Побочный эффект стоит **вне**
+      // апдейтера, а сам счётчик — чистый.
+      const next = secondsRef.current + 1
+      secondsRef.current = next
+      setSeconds(next)
+      if (next >= CLIENT_MAX_VIDEO_SEC) stopRec()
     }, 1000)
   }
 

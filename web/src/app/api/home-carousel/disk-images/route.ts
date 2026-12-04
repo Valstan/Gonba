@@ -11,6 +11,7 @@ import {
   getYandexResource,
   listYandexDiskFolder,
   normalizeApiPath,
+  yandexDiskErrorResponse,
   YandexDiskError,
 } from '@/server/integrations/yandex-disk'
 import { readJsonObject } from '@/utilities/requestBody'
@@ -174,10 +175,10 @@ export async function GET(request: Request) {
       if (isTokenMissingError(error) || isMissingDiskFolderError(error)) {
         return Response.json({ docs: fromMediaDocs(mediaDocs) })
       }
-      if (error instanceof YandexDiskError) {
-        return Response.json({ error: error.message, details: error.body }, { status: error.status || 502 })
-      }
-      throw error
+      // Разбор отказа Диска — общий (`yandexDiskErrorResponse`); у этого
+      // контура статус Диска с запасным 502, а ошибка НЕ из Диска
+      // пробрасывается наружу (как и раньше), а не превращается в 500.
+      return yandexDiskErrorResponse(error, { fallbackStatus: 502, unknown: 'rethrow' })
     }
 
     const docs: DiskImage[] = diskImages.map((item) => {
@@ -328,9 +329,8 @@ export async function POST(request: Request) {
     if (isTokenMissingError(error)) {
       return Response.json({ error: (error as Error).message }, { status: 503 })
     }
-    if (error instanceof YandexDiskError) {
-      return Response.json({ error: error.message, details: error.body }, { status: error.status || 502 })
-    }
-    return Response.json({ error: (error as Error).message }, { status: 500 })
+    // Разбор отказа Диска — общий (`yandexDiskErrorResponse`); у этого
+    // контура статус Диска с запасным 502.
+    return yandexDiskErrorResponse(error, { fallbackStatus: 502 })
   }
 }

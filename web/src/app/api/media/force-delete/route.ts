@@ -1,8 +1,6 @@
-import configPromise from '@payload-config'
-import { createPayloadRequest } from 'payload'
-
-import { hasAnyRole } from '@/server/auth/roles'
+import { requireRoles } from '@/server/auth/requireRoles'
 import { readJsonObject } from '@/utilities/requestBody'
+import { readPositiveInt } from '@/utilities/numbers'
 
 /**
  * POST /api/media/force-delete   body: { id: number }
@@ -17,14 +15,13 @@ import { readJsonObject } from '@/utilities/requestBody'
  * `overrideAccess` is used internally so the gate must live here).
  */
 export async function POST(request: Request) {
-  const req = await createPayloadRequest({ config: configPromise, request })
-
-  const user = req.user
-  if (!user) return Response.json({ error: 'Unauthorized' }, { status: 401 })
-  // Разрушающая операция → admin|editor (как delete-доступ коллекции Media).
-  if (!hasAnyRole(user, ['admin', 'editor'])) {
-    return Response.json({ error: 'Forbidden' }, { status: 403 })
+  // Гейт роли — общий механизм `requireRoles`; набор ролей прежний
+  // (admin|editor — как delete-доступ коллекции Media) и не меняется.
+  const auth = await requireRoles(request, ['admin', 'editor'])
+  if (!auth.authorized) {
+    return Response.json({ error: auth.message }, { status: auth.status })
   }
+  const req = auth.req
 
   // Общий разбор тела: битое/не-объектное тело — край (400), а не сбой.
   const body = await readJsonObject(request)
@@ -32,10 +29,11 @@ export async function POST(request: Request) {
     return Response.json({ error: 'Invalid JSON' }, { status: 400 })
   }
 
-  // `Number(...)`, а не общий `readIntegerId`: маршрут и раньше принимал
-  // строковые id («12»), и менять этот контракт незачем.
-  const mediaId = Number(body.id)
-  if (!Number.isInteger(mediaId) || mediaId <= 0) {
+  // id — число или числовая строка (маршрут и раньше принимал «12», и менять
+  // этот контракт незачем). Но **не** `true` и **не** `[5]`: `Number(true) === 1`
+  // и `Number([5]) === 5`, то есть тело `{"id": true}` удаляло медиафайл **#1**.
+  const mediaId = readPositiveInt(body.id)
+  if (mediaId === null) {
     return Response.json({ error: 'Invalid id' }, { status: 400 })
   }
 

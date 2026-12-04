@@ -1,26 +1,15 @@
-import configPromise from '@payload-config'
-import { createPayloadRequest } from 'payload'
+import { ADMIN_ROLES, requireRoles } from './requireRoles'
 
-import { hasAnyRole } from './roles'
-
-export const requireAdmin = async (request: Request) => {
-  const req = await createPayloadRequest({
-    config: configPromise,
-    request,
-  })
-
-  const user = req.user
-  if (!user) {
-    return { authorized: false, status: 401, message: 'Unauthorized' }
-  }
-
-  // admin|manager — инфраструктурная роль (Я.Диск, VK-импорт). Набор ролей
-  // зафиксирован здесь и не меняется: это политика этого гейта.
-  const isAdmin = hasAnyRole(user, ['admin', 'manager'])
-
-  if (!isAdmin) {
-    return { authorized: false, status: 403, message: 'Forbidden' }
-  }
-
-  return { authorized: true, user }
-}
+/**
+ * Гейт инфраструктурного контура (Я.Диск, VK-шлюз): роли `admin|manager`.
+ *
+ * Это **тонкая обёртка** над общим гейтом `requireRoles` (`./requireRoles.ts`).
+ * Раньше проверка (создание payload-запроса + 401 + 403) жила здесь целиком, и
+ * рядом в трёх маршрутах контура медиатеки стояла та же копия с другим набором
+ * ролей. Теперь механизм один, а набор ролей — на своём месте.
+ *
+ * **Набор ролей прежний** (`admin|manager`) и не меняется: `manager` —
+ * инфраструктурная роль, а не контент-редактор (постулат «права и доступы не
+ * расширяются молча»).
+ */
+export const requireAdmin = async (request: Request) => requireRoles(request, ADMIN_ROLES)

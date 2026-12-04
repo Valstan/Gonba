@@ -12,6 +12,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { useAdminMode } from '@/providers/AdminMode'
+import { saveViaApi } from '@/utilities/saveViaApi'
 import type { NavItem } from './nav-data'
 
 /**
@@ -55,16 +56,7 @@ export const NavEditor: React.FC<{ items: NavItem[] }> = ({ items }) => {
         .map((r) => ({
           link: { type: 'custom', url: r.href.trim(), label: r.label.trim(), newTab: false },
         }))
-      const res = await fetch('/api/globals/header', {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ navItems }),
-      })
-      if (!res.ok) {
-        const txt = await res.text().catch(() => '')
-        throw new Error(`Не удалось сохранить (${res.status}): ${txt.slice(0, 200)}`)
-      }
+      await saveViaApi({ url: '/api/globals/header', method: 'POST', body: { navItems } })
       setOpen(false)
       router.refresh()
     } catch (e) {

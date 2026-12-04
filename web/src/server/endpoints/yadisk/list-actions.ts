@@ -12,6 +12,7 @@ import {
   moveYandexResource,
   normalizeApiPath,
   resolveDiskPath,
+  yandexDiskErrorResponse,
   YandexDiskError,
 } from '@/server/integrations/yandex-disk'
 import { requireAdmin } from '@/server/auth/requireAdmin'
@@ -141,6 +142,8 @@ export async function handleYadiskGet(request: Request) {
     const data = await listYandexDisk(targetPath)
     return Response.json({ data, path: targetPath })
   } catch (error) {
+    // Собственная ветка 404/409 (создать путь на Диске и повторить) — до общей
+    // разбора отказа; общий разбор — `yandexDiskErrorResponse`.
     if (error instanceof YandexDiskError) {
       const code = getYandexErrorFromResponse(error)
       if (error.status === 404 || error.status === 409) {
@@ -150,11 +153,9 @@ export async function handleYadiskGet(request: Request) {
           return Response.json({ data, path: targetPath })
         }
       }
-
-      return Response.json({ error: error.message, details: error.body }, { status: error.status })
     }
 
-    return Response.json({ error: (error as Error).message }, { status: 500 })
+    return yandexDiskErrorResponse(error)
   }
 }
 
@@ -255,9 +256,7 @@ export async function handleYadiskPost(request: Request) {
         return Response.json({ error: 'Неизвестное действие' }, { status: 400 })
     }
   } catch (error) {
-    if (error instanceof YandexDiskError) {
-      return Response.json({ error: error.message, details: error.body }, { status: error.status })
-    }
-    return Response.json({ error: (error as Error).message }, { status: 500 })
+    // Разбор отказа Диска в JSON — общий (`yandexDiskErrorResponse`).
+    return yandexDiskErrorResponse(error)
   }
 }

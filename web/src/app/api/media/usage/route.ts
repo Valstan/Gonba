@@ -1,8 +1,6 @@
-import configPromise from '@payload-config'
-import { createPayloadRequest } from 'payload'
-
 import { findMediaUsage } from '@/server/media-usage/findMediaUsage'
-import { hasAnyRole } from '@/server/auth/roles'
+import { requireRoles } from '@/server/auth/requireRoles'
+import { readPositiveInt } from '@/utilities/numbers'
 
 /**
  * GET /api/media/usage?id=<mediaId>
@@ -14,20 +12,17 @@ import { hasAnyRole } from '@/server/auth/roles'
  * Read-only. Admin / editor / manager only (same roles that can manage media).
  */
 export async function GET(request: Request) {
-  const req = await createPayloadRequest({ config: configPromise, request })
-
-  const user = req.user
-  if (!user) {
-    return Response.json({ error: 'Unauthorized' }, { status: 401 })
+  // Гейт роли — общий механизм `requireRoles`; набор ролей прежний
+  // (admin|editor|manager) и не меняется.
+  const auth = await requireRoles(request, ['admin', 'editor', 'manager'])
+  if (!auth.authorized) {
+    return Response.json({ error: auth.message }, { status: auth.status })
   }
-  // Тот же набор ролей, что умеет управлять медиатекой (admin|editor|manager).
-  if (!hasAnyRole(user, ['admin', 'editor', 'manager'])) {
-    return Response.json({ error: 'Forbidden' }, { status: 403 })
-  }
+  const req = auth.req
 
-  const idParam = new URL(request.url).searchParams.get('id')
-  const mediaId = Number(idParam)
-  if (!idParam || !Number.isInteger(mediaId) || mediaId <= 0) {
+  // id из query-строки — строка; общий разбор принимает и «12», и 12.
+  const mediaId = readPositiveInt(new URL(request.url).searchParams.get('id'))
+  if (mediaId === null) {
     return Response.json({ error: 'Invalid or missing id' }, { status: 400 })
   }
 
