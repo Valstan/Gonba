@@ -7,7 +7,7 @@ import { pipeline } from 'stream/promises'
 import { getPayload } from 'payload'
 
 import { checkRateLimit } from '@/server/rate-limit/fixedWindow'
-import { getDownloadUrl, YandexDiskError } from '@/server/integrations/yandex-disk'
+import { fetchYandexFile, getDownloadUrl, YandexDiskError } from '@/server/integrations/yandex-disk'
 import { findByIdOrNull } from '@/server/payload/findById'
 import { readPositiveIntEnv } from '@/utilities/env'
 import { getRequestIpHash } from '@/utilities/getRequestIpHash'
@@ -215,7 +215,16 @@ export async function GET(request: Request, { params }: RouteParams) {
     return Response.json({ error: 'No download URL from upstream' }, { status: 502 })
   }
 
-  const upstream = await fetch(downloadHref)
+  // Скачивание с Диска — через общий клиент с пределом ожидания ответа:
+  // зависшее соединение не должно держать публичный прокси открытым.
+  // Причина сбоя — в лог (в отличие от «тихого» обрыва по умолчанию Node).
+  let upstream: Response
+  try {
+    upstream = await fetchYandexFile(downloadHref)
+  } catch (err) {
+    payload.logger.error(`media/file/${id}: upstream fetch failed: ${(err as Error).message}`)
+    throw err
+  }
   if (!upstream.ok || !upstream.body) {
     payload.logger.error(`media/file/${id}: upstream fetch ${upstream.status}`)
     return Response.json({ error: `Upstream fetch failed (${upstream.status})` }, { status: 502 })

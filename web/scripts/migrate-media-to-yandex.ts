@@ -12,6 +12,7 @@ import {
   publishYandexResource,
   uploadLocalFileToYandex,
 } from '@/server/integrations/yandex-disk'
+import { yandexMediaRoot } from '@/server/integrations/yandex-disk-config'
 
 /**
  * One-shot migration: upload Media records that don't have `yandexPath`
@@ -78,10 +79,10 @@ function parseArgs(argv: string[]): Args {
 }
 
 function targetPathFor(id: number | string, filenameValue: string): string {
-  const baseRaw = process.env.YANDEX_DISK_MEDIA_PATH || '/media'
-  const base = baseRaw.startsWith('/') ? baseRaw : `/${baseRaw}`
-  const trimmed = base.endsWith('/') ? base.slice(0, -1) : base
-  return `${trimmed}/${id}-${filenameValue}`
+  // Корень медиатеки — общее правило (`yandex-disk-config`): раньше разбор
+  // `YANDEX_DISK_MEDIA_PATH` был продублирован здесь, в `collections/Media.ts`
+  // и в `app/api/home-carousel/disk-images/route.ts`.
+  return `${yandexMediaRoot()}/${id}-${filenameValue}`
 }
 
 async function run() {

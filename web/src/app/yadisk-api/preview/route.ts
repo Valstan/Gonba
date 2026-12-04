@@ -1,5 +1,6 @@
 import { requireAdmin } from '@/server/auth/requireAdmin'
 import {
+  fetchYandexFile,
   getDownloadUrl,
   normalizeApiPath,
   yandexDiskErrorResponse,
@@ -23,7 +24,7 @@ export async function GET(request: Request) {
       return Response.json({ error: 'Не удалось получить ссылку на файл' }, { status: 502 })
     }
 
-    const res = await fetch(download.href)
+    const res = await fetchYandexFile(download.href)
     if (!res.ok || !res.body) {
       return Response.json({ error: `Не удалось загрузить файл (${res.status})` }, { status: 502 })
     }

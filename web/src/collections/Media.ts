@@ -20,6 +20,7 @@ import {
   publishYandexResource,
   uploadLocalFileToYandex,
 } from '../server/integrations/yandex-disk'
+import { yandexMediaRoot } from '../server/integrations/yandex-disk-config'
 import { preventDeleteIfInUse } from '../server/media-usage/preventDeleteHook'
 import { mediaProxyUrl } from '../utilities/mediaPath'
 
@@ -231,10 +232,13 @@ export const Media: CollectionConfig = {
         const mediaRoot = path.resolve(dirname, '../../public/media')
         const localPath = path.join(mediaRoot, doc.filename)
 
-        const mediaBaseRaw = process.env.YANDEX_DISK_MEDIA_PATH || '/media'
-        const mediaBase = mediaBaseRaw.startsWith('/') ? mediaBaseRaw : `/${mediaBaseRaw}`
-        const baseTrimmed = mediaBase.endsWith('/') ? mediaBase.slice(0, -1) : mediaBase
-        const targetPath = `${baseTrimmed}/${doc.id}-${doc.filename}`
+        // Корень медиатеки на Диске — общее правило (`yandex-disk-config`):
+        // раньше разбор `YANDEX_DISK_MEDIA_PATH` был написан здесь, в
+        // `app/api/home-carousel/disk-images/route.ts` и в
+        // `scripts/migrate-media-to-yandex.ts` — тремя копиями, и копии разошлись
+        // в деталях (хвостовой слеш).
+        const mediaBase = yandexMediaRoot()
+        const targetPath = `${mediaBase}/${doc.id}-${doc.filename}`
 
         let localFileExists = true
         try {
