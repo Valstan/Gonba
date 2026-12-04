@@ -335,11 +335,12 @@ describe('заявка: число — по канону, Infinity не доез
       }),
     )
 
-    expect(res.status).toBe(200)
-    const create = creates.at(-1)
-    expect(create?.collection).toBe('bookings')
-    const notes = (create?.data?.notes as string | null) ?? ''
-    expect(notes).not.toContain('Infinity')
+    // Промт КАРМАНА #1185: id товара разбирается по правилу «положительное
+    // целое», и негодное значение — это край (400), а не «тихо без товара».
+    // До базы оно и прежде не доезжало, но теперь клиент ещё и получает внятный
+    // отказ вместо заявки «просто так».
+    expect(res.status).toBe(400)
+    expect(creates).toHaveLength(0)
   })
 
   it('маршрут заявок: `guests: 1e999` не доезжает до базы', async () => {
@@ -354,9 +355,11 @@ describe('заявка: число — по канону, Infinity не доез
       }),
     )
 
-    expect(res.status).toBe(200)
-    const create = creates.at(-1)
-    expect(create?.data?.guests).toBeNull()
+    // Промт КАРМАНА #1185: количество гостей — число, а «число или ничего».
+    // Негодное значение отвергается на границе (400), а не молча считается
+    // «гостей нет».
+    expect(res.status).toBe(400)
+    expect(creates).toHaveLength(0)
   })
 
   it('маршрут заявок: обычные числа работают как раньше', async () => {

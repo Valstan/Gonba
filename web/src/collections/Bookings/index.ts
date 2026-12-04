@@ -4,6 +4,7 @@ import { APIError } from 'payload'
 
 import { adminOrManager } from '../../access/adminOrManager'
 import { anyone } from '../../access/anyone'
+import { BOOKING_SOURCES, BOOKING_TYPES } from '@/server/booking/bookingRules'
 import { rateLimit } from '@/server/rate-limit/fixedWindow'
 import { clientIp, isContentStaff } from '@/server/ugc/ugc'
 
@@ -67,7 +68,11 @@ export const Bookings: CollectionConfig<'bookings'> = {
       name: 'type',
       type: 'select',
       required: true,
-      options: ['stay', 'event', 'tour', 'service', 'other'],
+      // Набор значений — из общего правила (`server/booking/bookingRules.ts`),
+      // где же и проверка типа в маршруте `/api/bookings`. Раньше список был
+      // написан дважды (здесь и в маршруте) и мог разойтись тихо: новый тип,
+      // добавленный в коллекции, маршрут продолжал бы отвергать.
+      options: [...BOOKING_TYPES],
     },
     {
       name: 'project',
@@ -116,7 +121,8 @@ export const Bookings: CollectionConfig<'bookings'> = {
       name: 'source',
       type: 'select',
       defaultValue: 'website',
-      options: ['website', 'phone', 'vk', 'telegram', 'other'],
+      // Набор значений — из общего правила (см. поле `type` выше).
+      options: [...BOOKING_SOURCES],
     },
     {
       name: 'notes',
