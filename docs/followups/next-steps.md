@@ -220,3 +220,31 @@
     буквальным `%` (иначе сборка/страница падали бы) — это **факт, а не замер**;
     если такие slug'ы появятся, их надо переименовать (переименование = смена
     живых URL, то есть решение владельца).
+35. **Мёртвый код: 49 неиспользуемых экспортов и 19 неиспользуемых типов (knip) —
+    найдено 05.12 (промт КАРМАНА #1317), не починено сознательно.** Инструмент
+    проекта (`npm --prefix web run deadcode` → knip) показал 49 «Unused exports» и
+    19 «Unused exported types». **Почему не починили в том же PR:** удаление
+    экспорта — это изменение **публичного контракта модуля**, а по границам
+    промта функцию снимает владелец; кроме того, список требует ручной разборки
+    (часть — ре-экспорты UI-библиотеки, часть — «экспортировано, но используется
+    внутри модуля»). **Разбор по существу:** безобидное — ре-экспорты
+    `components/ui/*` (`DialogClose`, `SelectGroup`, `SheetPortal`, `TabsContent` и
+    ещё 14), «экспортировано, но живёт внутри своего модуля»
+    (`VK_SLUG_PREFIX`, `UGC_KINDS`, `UGC_STATUSES`, `ownerTokenFromHeaders`,
+    `normalizeForSearch`, `stripVkMarkup`, `buildVkPostContent` и ещё 8). **Кандидаты
+    в удаление (нигде не импортируются):** `getRedirects`
+    (`web/src/utilities/getRedirects.ts`), `sha256Hex` и `findMediaByHash`
+    (`web/src/utilities/mediaUpload.ts`), `normalizeForSearch`
+    (`web/src/utilities/tieredSearch.ts`), `repointMediaReferences`
+    (`web/src/server/media-usage/repoint.ts`), `getOwnerToken` и `kindOf`
+    (`web/src/components/Lenta/ugcClient.ts`), `browserPickUrls`
+    (`web/src/components/Lenta/pickQueue.ts`), `resolveHref` и
+    `DEFAULT_NAV_ITEMS` (`web/src/Header/nav-data.ts`), `ORDER_STEP`
+    (`web/src/app/(frontend)/projects/orderPersistence.ts`), `MOTIFS` и
+    `ACCENT_PALETTE` (`web/src/components/Decor/shapes.tsx`), `resolveAccent`,
+    `imageSrc`, `pickImage`, `DEFAULT_SHORT_LABEL`
+    (`web/src/app/(frontend)/projects/PlateCard.tsx`), `appearanceOptions`
+    (`web/src/fields/link.ts`). **Что сделать:** решение владельца — сносить ли эти
+    экспорты (и в каком объёме), либо оставить как есть и принять список как
+    «известный шум» (например, включить `knip` в CI как отчёт, не как гейт).
+    _(aging: added 2026-12-05 · snoozed 0 · touch 2026-12-05 · fresh)_
