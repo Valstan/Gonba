@@ -6,6 +6,18 @@ import type { Payload } from 'payload'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 /**
+ * Область обхода — **общая** с гартом #1352 (`helpers/serverScope.ts`).
+ *
+ * Область расширена 05.12 (промт КАРМАНА #1352): прежде она была только
+ * каталогами (`server`, `app/api`, `app/yadisk-api`, `endpoints`), и дефект в
+ * `utilities/getMeUser.ts` — выброшенное тело ответа **плюс** отсутствие
+ * предела ожидания — остался **невидимым**: гарт был честно зелёный, потому
+ * что смотрел не туда. `src/app/(frontend)` и `src/components` в область **не
+ * входят** — там выбрасываемое тело закрывает сам браузер.
+ */
+import { serverFiles } from './helpers/serverScope'
+
+/**
  * Промт КАРМАНА #1265 — «безопасное обслуживание». Слой внешних клиентов:
  * ответ, который мы выбрасываем, освобождает соединение; секрет клиента
  * читается по требованию.
@@ -98,15 +110,17 @@ const relative = (file: string) => relativePath(SRC, file).split(/[\\/]/).join('
 const files = walk(SRC)
 
 /**
- * Серверные файлы: корни, где код исполняется в Node. `src/app/(frontend)` и
- * `src/components` — клиентский код (в браузере пул соединений иной, и там
- * выбрасываемое тело закрывает сам браузер), поэтому они в обход не входят.
+ * Серверные файлы: корни, где код исполняется в Node, **плюс** модули вне
+ * этих корней, которые тянут серверный рантайм Next (`next/headers`,
+ * `next/server`, `next/cache`) — см. `helpers/serverScope.ts`.
+ *
+ * **Область расширена 05.12 (промт КАРМАНА #1352).** Прежде область была
+ * только каталогами (`server`, `app/api`, `app/yadisk-api`, `endpoints`), и
+ * дефект в `utilities/getMeUser.ts` (выброшенное тело ответа **плюс**
+ * отсутствие предела ожидания) остался **невидимым**: гарт был честно зелёный,
+ * потому что смотрел не туда. `src/app/(frontend)` и `src/components` в
+ * область **не входят** — там выбрасываемое тело закрывает сам браузер.
  */
-const SERVER_ROOTS = ['server', 'app/api', 'app/yadisk-api', 'endpoints']
-
-const serverFiles = files.filter((file) =>
-  SERVER_ROOTS.some((root) => relative(file).startsWith(`${root}/`)),
-)
 
 /**
  * Текст ветки, которая начинается с проверки `!x.ok`: до конца `if`-блока либо

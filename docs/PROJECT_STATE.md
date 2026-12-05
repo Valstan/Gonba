@@ -75,7 +75,8 @@ CLAUDE.md / GEMINI.md / QWEN.md — тонкие адаптеры к AGENTS.md
 | **Интеграции** | `web/src/server/integrations/` | Я.Диск (медиа-хранилище), VK (автоимпорт постов), DeepSeek (классификация), SARAFAN-gateway | вызываются хуками и таймером, не из фронта |
 | **Медиа** | `web/src/server/integrations/yandex-disk.ts`, `web/src/app/api/media/` | Я.Диск — первичное хранилище, локалка — TTL-кэш (30 дней) | proxy endpoint `/api/media/file/[id]` → Я.Диск; очистка — `gonba-media-cache.timer` |
 | **Я.Диск (клиент)** | `web/src/server/integrations/yandex-disk.ts`, `web/src/server/integrations/yandex-disk-gallery.ts` | **один** HTTP-клиент к Диску: токен + таймаут (15 с) + повтор (2); галерея ходит через него же, а не отдельным клиентом | зовут хуки `Media`, `/api/media/*`, `/api/yadisk/*`, `/yadisk-api/*`, галерея проектов; **тело-файл не переигрывается** — на повтор открывается свежий поток |
-| **Выбрасываемый ответ** | `web/src/server/http/releaseResponseBody.ts` | единственное место, где освобождается тело ответа, который мы **выбрасываем**: непрочитанное тело `Response` **держит сокет занятым** (в Node `fetch` — undici) | зовут клиент Я.Диска, клиент VK-шлюза, автосинк ВК, классификатор ВК и пять маршрутов (`/api/media/file/[id]`, `/yadisk-api/preview`, `/api/home-carousel/disk-images`, `/api/analytics-informer`, `endpoints/seed`); **без `server-only`** — модуль тянет цепочка `payload.config.ts → collections → yandex-disk.ts`; см. «Хрупкие места» |
+| **Предел ожидания ответа** | `web/src/server/http/fetchWithResponseTimeout.ts` | единственное место, где решён вопрос «сколько ждать ответа внешнего сервиса»: предел стоит на **ожидание ответа**, а **тело после ответа не обрывается** (большой файл на медленной линии имеет право идти дольше) | зовут клиент Диска (`fetchYandexFile`), скачивание фото VK-поста, самозапрос `/api/users/me` и скачивание файлов сида; **без `server-only`** — модуль тянет цепочка `payload.config.ts → collections → yandex-disk.ts`; **не смешивать** с пределом всей обменки (`AbortSignal.timeout`) — см. «Хрупкие места» |
+| **Выбрасываемый ответ** | `web/src/server/http/releaseResponseBody.ts` | единственное место, где освобождается тело ответа, который мы **выбрасываем**: непрочитанное тело `Response` **держит сокет занятым** (в Node `fetch` — undici) | зовут клиент Я.Диска, клиент VK-шлюза, автосинк ВК, классификатор ВК, **самозапрос `/api/users/me`** и пять маршрутов (`/api/media/file/[id]`, `/yadisk-api/preview`, `/api/home-carousel/disk-images`, `/api/analytics-informer`, `endpoints/seed`); **без `server-only`** — модуль тянет цепочка `payload.config.ts → collections → yandex-disk.ts`; см. «Хрупкие места» |
 | **Предохранители (rate-limit)** | `web/src/server/rate-limit/fixedWindow.ts` | единый in-memory fixed-window счётчик запросов; две формы ответа под прежние вызовы (`rateLimit`, `checkRateLimit`) | зовут UGC-хуки, `/api/ugc/*`, `/api/bookings`, медиа-прокси, чат; **без `server-only`** — его тянет `payload.config.ts` |
 | **Доступ (роли и гейты)** | `web/src/server/auth/roles.ts`, `web/src/server/auth/requireRoles.ts`, `web/src/server/auth/requireAdmin.ts` | единая механика «есть ли у пользователя роль из набора» (`hasAnyRole`) + общий гейт маршрута `requireRoles` (401 «не вошёл» против 403 «не та роль») и `requireAdmin` — тонкая обёртка над ним (admin\|manager) | зовут API-маршруты, UGC-ownership, `jobs.access.run` в `payload.config.ts`, **и все правила `web/src/access/*`**; **набор ролей остаётся на своём месте** — у каждого гейта своя политика, и общий гейт их не двигает |
 | **Правила slug VK-постов** | `web/src/server/integrations/vkSlug.ts` | единственное место, где решено, как выглядит slug VK-поста: стабильный ключ `vk-<groupId>-<postId>`, текстовый суффикс (транслитерация), полный slug, якорный матч по семействам ключей | зовут автосинк (`server/integrations/vk-auto-sync.ts`) и ручную публикацию из очереди (`app/api/vk-import/queue/[id]/publish/route.ts`); **идентичность поста = ключ, а не текст** — см. «Хрупкие места» |
@@ -165,6 +166,15 @@ GitHub: push ──► ci.yml (web-quality) ──► workflow_run ──► dep
   Теперь это `fetchYandexFile` (`web/src/server/integrations/yandex-disk.ts`): предел ожидания
   **ответа** есть, а **тело не обрывается** по таймауту (большой файл на медленной линии имеет
   право идти дольше — иначе на полпути обрывалась бы картинка).
+  **С 05.12 (промт КАРМАНА #1352) сам примитив — общий**
+  (`web/src/server/http/fetchWithResponseTimeout.ts`), потому что правило, жившее приватной
+  функцией **одного** клиента, до остальных мест не дошло: скачивание фото VK-поста
+  (`server/integrations/vk-auto-sync.ts`) и самозапрос `/api/users/me`
+  (`utilities/getMeUser.ts`) ходили «сырым» `fetch` без предела. **Фото одного поста
+  скачиваются последовательно**, а автосинк живёт внутри Next-сервера — то есть одна серия
+  зависаний съедала воркер на минуты. Два смысла предела не смешивают: **предел ожидания
+  ответа** (тело не обрывается — файл с Диска, фото с CDN) и **предел всей обменки**
+  (`AbortSignal.timeout` — ответ-короткий JSON: шлюз, классификатор, информер, bootstrap).
 - **Ответ, который выбрасывают, надо освободить — иначе он занимает сокет.** Тело
   `Response`, которое не прочитано, **держит соединение занятым** (в Node `fetch` —
   undici). Ответ с повторяемым статусом (408/429/500/502/503/504), который клиент
@@ -187,6 +197,17 @@ GitHub: push ──► ci.yml (web-quality) ──► workflow_run ──► dep
   `src/server`, `src/app/api`, `src/app/yadisk-api`, `src/endpoints` и требует: ветка
   `!x.ok` либо читает тело **в этой ветке**, либо освобождает его
   (`tests/int/safe-maintenance-1265.int.spec.ts`).
+- **Область гарта должна совпадать с областью дефекта — иначе гарт честно зелёный.**
+  Проверено 05.12 (#1352): десятое место, где выбрасывали тело ответа, оказалось в
+  `utilities/getMeUser.ts` — и **не попал в обход**, потому что обход смотрел только
+  `src/server`, `src/app/api`, `src/app/yadisk-api`, `src/endpoints`. То есть «серверный
+  код» для гарта был определён как «каталог», а не как «исполняется в Node»: модуль
+  лежит в `utilities/`, но тянет `next/headers` — то есть **это серверный код**, и его
+  `fetch` **держит сокет** ровно так же. Теперь область обхода — «каталог ИЛИ серверный
+  рантайм Next» (`next/headers`, `next/server`, `next/cache`; `next/navigation` — **не**
+  маркер, его импортируют и клиентские компоненты). Тот же урок применим ко всем
+  правилам-«обхода»: правило, у которого **область проверки ≠ область действия**, живёт
+  только в части проекта.
 - **Секрет, который наполняет комната КАРМАНА, читается по требованию — а не в
   `const` на импорте.** vault-recovery наполняет `process.env` в `instrumentation.ts`
   **уже после того, как модули могли захватить значение в константу**; модуль при
