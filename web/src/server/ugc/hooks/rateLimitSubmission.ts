@@ -16,6 +16,7 @@ import {
   UGC_MAX_PHOTO_MB,
   UGC_MAX_VIDEO_MB,
 } from '../ugc'
+import { readFiniteNumber } from '@/utilities/numbers'
 
 // Анти-спам + валидация + санитайз публичной отправки в «Народную ленту»
 // (POST /api/submissions). Контент анонимный (без аккаунтов); постмодерация → этот
@@ -54,10 +55,51 @@ function validateMediaDescriptor(m: unknown, where: string): void {
     throw new APIError(`Неподдерживаемый формат файла (${where}).`, 400)
   }
   const maxBytes = (kind === 'photo' ? UGC_MAX_PHOTO_MB : UGC_MAX_VIDEO_MB) * 1024 * 1024
-  const bytes = Number(d.bytes)
-  if (!Number.isFinite(bytes) || bytes <= 0 || bytes > maxBytes) {
+  // Размер — по общему разбору числа (`readFiniteNumber`), а не через
+  // `Number(d.bytes)`.
+  //
+  // **Что было сломано.** `Number(d.bytes)` — это **приведение типа, а не
+  // проверка значения**: `Number(true) === 1`, `Number([5]) === 5`. То есть тело
+  // `{"kind":"photo","objectKey":"…","mime":"image/jpeg","bytes":true}` проходило
+  // гвард «файл не больше лимита» как «файл в 1 байт» — и **настоящее** значение
+  // (`true`) уходило в колонку `bytes` (numeric).
+  //
+  // **Почему это не «край, а 500».** Payload проверяет число как
+  // `!Number.isNaN(Number(v))` (`isNumber`), то есть булево проходит и его
+  // проверку тоже; а `parseFloat(true)` — `NaN`, а `NaN` не проходит проверку
+  // `min` (`NaN < 0` — ложь). Дальше значение уходит в Postgres как есть:
+  // **замер 05.12 на живой локальной БД (Postgres 17)** —
+  // `INSERT … (numeric) VALUES (true)` → `22P02 «неверный синтаксис для типа
+  // numeric: "true"»**. То есть **500 на публичном анонимном маршруте**
+  // `POST /api/submissions` — ровно тот же класс, что закрыт в #1229 для
+  // `targetId` жалобы.
+  //
+  // `readFiniteNumber` — общий канон проекта («число или ничего»): булево,
+  // массив, объект, `NaN` и `Infinity` дают `null`, а число и числовая строка
+  // проходят. Поведение валидного входа прежнее: обычный размер из клиента —
+  // число, и `readFiniteNumber` даёт то же самое значение.
+  const bytes = readFiniteNumber(d.bytes)
+  if (bytes === null || bytes <= 0 || bytes > maxBytes) {
     const mb = kind === 'photo' ? UGC_MAX_PHOTO_MB : UGC_MAX_VIDEO_MB
     throw new APIError(`Файл слишком большой (максимум ${mb} МБ, ${where}).`, 413)
+  }
+  // Размер — приводим к числу и **кладём обратно**: иначе в колонку ушёл бы
+  // исходный мусор (Payload приводит строку сам, но не приводит булево).
+  d.bytes = bytes
+
+  // Ширина, высота и длительность — те же числа, тот же вход, тот же класс
+  // дефекта: `width: true` доезжал до numeric-колонки как `true` → 22P02 → 500.
+  // Раньше эти поля вообще не проверялись (в отличие от `bytes`).
+  //
+  // Значение может отсутствовать (фото без размеров, видео без длительности) —
+  // тогда поле остаётся как есть (Payload сам не запишет `undefined`).
+  for (const field of ['width', 'height', 'durationSec'] as const) {
+    if (d[field] === undefined || d[field] === null) continue
+    const value = readFiniteNumber(d[field])
+    if (value === null) {
+      throw new APIError(`Некорректное значение поля ${field} (${where}).`, 400)
+    }
+    d[field] = value
   }
 }
 
