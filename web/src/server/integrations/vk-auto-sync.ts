@@ -3,6 +3,7 @@ import crypto from 'crypto'
 import type { Payload } from 'payload'
 import type { Post, VkAutoSync } from '@/payload-types'
 
+import { fetchWithResponseTimeout } from '@/server/http/fetchWithResponseTimeout'
 import { releaseResponseBody } from '@/server/http/releaseResponseBody'
 import { readNonNegativeIntEnv } from '@/utilities/env'
 
@@ -34,6 +35,27 @@ import {
  * значение («без паузы», быстрый импорт), запрещать его нельзя.
  */
 const VK_API_DELAY_MS = readNonNegativeIntEnv('VK_IMPORT_DELAY_MS', 1000)
+
+/**
+ * Предел ожидания ответа при скачивании фото VK-поста, мс.
+ *
+ * **Почему он вообще нужен.** Зависшее соединение держит HTTP-запрос открытым до
+ * системных дефолтов Node (≈5 минут на заголовки), а фото одного поста
+ * скачиваются **последовательно** — то есть три зависших фото это 15 минут, и
+ * всё это время занят воркер Next (автосинк живёт внутри Next-сервера: таймер
+ * `gonba-vk-sync.timer` дёргает `POST /api/vk-auto-sync/trigger` на
+ * `127.0.0.1:3000`).
+ *
+ * **Почему это константа, а не переменная окружения.** Предел ожидания ответа —
+ * внутреннее свойство клиента, а не операторская настройка: у клиента Диска своя
+ * переменная (`YANDEX_DISK_DOWNLOAD_TIMEOUT_MS`) — но это **чужой** сервис с
+ * **чужим** характером отказа. Новая переменная окружения — это новая публичная
+ * поверхность (env, `.env.example`, документация, allowlist секретов), а
+ * обслуживание её не требует. Предел достаточно велик, чтобы обычное фото с CDN
+ * VK успело прийти, и достаточно мал, чтобы зависшее соединение не съедало
+ * воркер.
+ */
+const VK_PHOTO_DOWNLOAD_TIMEOUT_MS = 15_000
 
 
 type VkWallPost = {
@@ -357,6 +379,25 @@ export function extractVkPhotoUrls(post: VkWallPost): string[] {
  * «фото нет» без единого слова: пост уходил в публикацию без картинки, и
  * отличить «фото не было у поста» от «фото не скачалось» было невозможно.
  * Результат прежний — `null` значит «фото пропущено», — но теперь след есть.
+ *
+ * **Предел ожидания ответа (промт КАРМАНА #1352).** Раньше здесь стоял «сырой»
+ * `fetch(imageUrl)` — **единственное** обращение к внешнему сервису в проекте
+ * без предела ожидания. Зависшее соединение держало запрос открытым до
+ * системных дефолтов Node (≈5 минут), а фото скачиваются **последовательно**,
+ * по одному на каждое фото поста — то есть одна серия зависаний = минуты
+ * занятого воркера Next (автосинк живёт внутри Next-сервера). Теперь предел
+ * стоит здесь же, а правило «предел ожидания ответа» живёт в одном месте —
+ * `server/http/fetchWithResponseTimeout.ts` (раньше оно было приватной функцией
+ * клиента Диска, и до автосинка не дошло).
+ *
+ * Поведение прежнее: `null` = «фото пропущено», причина — в лог.
+ *
+ * **Тело читается как `arrayBuffer()`, а не как `blob().arrayBuffer()`.** Байты
+ * те же, но промежуточный `Blob` больше не создаётся (одна копия меньше), и
+ * чтение становится **проверяемым**: у `Blob` из jsdom (тестовое окружение
+ * `vitest`) нет метода `arrayBuffer()`, то есть успешный путь нельзя было бы
+ * покрыть гартом вообще. Тот же идиом в проекте уже есть — например,
+ * `endpoints/seed/index.ts` и `app/api/home-carousel/disk-images/route.ts`.
  */
 export async function downloadDedupMedia(
   payload: Payload,
@@ -365,7 +406,14 @@ export async function downloadDedupMedia(
   runCache: Map<string, number>,
 ): Promise<number | null> {
   try {
-    const res = await fetch(imageUrl)
+    const res = await fetchWithResponseTimeout(
+      imageUrl,
+      {},
+      VK_PHOTO_DOWNLOAD_TIMEOUT_MS,
+      new Error(
+        `Не дождались ответа при скачивании фото за ${VK_PHOTO_DOWNLOAD_TIMEOUT_MS} мс`,
+      ),
+    )
     if (!res.ok) {
       payload.logger.warn(
         `[vk-auto-sync] фото не скачалось: HTTP ${res.status} (${imageUrl}) — в публикации фото не будет`,
@@ -377,7 +425,7 @@ export async function downloadDedupMedia(
       await releaseResponseBody(res)
       return null
     }
-    const buffer = Buffer.from(await (await res.blob()).arrayBuffer())
+    const buffer = Buffer.from(await res.arrayBuffer())
     const sha = crypto.createHash('sha256').update(buffer).digest('hex')
 
     if (runCache.has(sha)) return runCache.get(sha) as number

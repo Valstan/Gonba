@@ -1,5 +1,6 @@
 import type { CollectionSlug, Payload, PayloadRequest, File } from 'payload'
 
+import { fetchWithResponseTimeout } from '@/server/http/fetchWithResponseTimeout'
 import { releaseResponseBody } from '@/server/http/releaseResponseBody'
 
 import { contactForm as contactFormData } from './contact-form'
@@ -12,6 +13,15 @@ import { gonbaEvents, gonbaProducts, gonbaProjects, gonbaServices } from './gonb
 import { post1 } from './post-1'
 import { post2 } from './post-2'
 import { post3 } from './post-3'
+
+/**
+ * Предел ожидания ответа при скачивании файла сида, мс.
+ *
+ * Файлы сида — это картинки с внешних адресов; зависшее соединение держало
+ * сид открытым до системных дефолтов Node (≈5 минут). Константа, а не
+ * переменная окружения: сид — служебная операция, а не операторская настройка.
+ */
+const SEED_FILE_TIMEOUT_MS = 15_000
 
 const collections: CollectionSlug[] = [
   'categories',
@@ -367,10 +377,20 @@ export const seed = async ({
 }
 
 async function fetchFileByURL(url: string): Promise<File> {
-  const res = await fetch(url, {
-    credentials: 'include',
-    method: 'GET',
-  })
+  // Предел ожидания ответа (промт КАРМАНА #1352): раньше здесь стоял «сырой»
+  // `fetch` — последнее обращение к внешнему сервису в проекте без предела
+  // ожидания. Зависшее соединение держало сид открытым до системных дефолтов
+  // Node (≈5 минут). Правило — в одном месте:
+  // `server/http/fetchWithResponseTimeout.ts`.
+  const res = await fetchWithResponseTimeout(
+    url,
+    {
+      credentials: 'include',
+      method: 'GET',
+    },
+    SEED_FILE_TIMEOUT_MS,
+    new Error(`Не дождались ответа ${url} за ${SEED_FILE_TIMEOUT_MS} мс`),
+  )
 
   if (!res.ok) {
     // Ответ, который мы выбрасываем, — освобождаем: непрочитанное тело держит

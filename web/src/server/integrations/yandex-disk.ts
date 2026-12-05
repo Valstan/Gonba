@@ -1,6 +1,7 @@
 import { createReadStream } from 'fs'
 import path from 'path'
 
+import { fetchWithResponseTimeout } from '@/server/http/fetchWithResponseTimeout'
 import { releaseResponseBody } from '@/server/http/releaseResponseBody'
 import { readNonNegativeIntEnv, readPositiveIntEnv } from '@/utilities/env'
 
@@ -346,20 +347,18 @@ export const yandexFetch = async (
  * Поведение успешного пути прежнее: те же адреса, тот же метод, тот же ответ.
  * Поведение отказного пути прежнее: ошибка уходит вызывающему (как ошибка сети
  * сегодня), разница — в том, что «ждать вечно» больше нельзя.
+ *
+ * **С 05.12 (промт КАРМАНА #1352) сам примитив — общий.** Правило «предел
+ * ожидания ответа» было написано **здесь и только здесь** — приватной функцией
+ * одного клиента, — и потому до скачивания фото VK-поста и до самозапроса
+ * `/api/users/me` не дошло. Теперь примитив лежит в
+ * `server/http/fetchWithResponseTimeout.ts`, а эта функция — тонкая обёртка над
+ * ним: **предел тот же** (`YANDEX_DISK_DOWNLOAD_TIMEOUT_MS`), **отказ по таймауту
+ * тот же** (стандартный `AbortError` Node — ради этого примитив берёт причину
+ * отказа «по умолчанию»), тело по-прежнему не обрывается.
  */
-export const fetchYandexFile = async (href: string): Promise<Response> => {
-  const controller = new AbortController()
-  const timeout = setTimeout(() => controller.abort(), yandexDownloadTimeoutMs())
-  try {
-    const res = await fetch(href, { signal: controller.signal })
-    // Ответ пришёл — дальше тело не ограничиваем (см. шапку функции).
-    clearTimeout(timeout)
-    return res
-  } catch (error) {
-    clearTimeout(timeout)
-    throw error
-  }
-}
+export const fetchYandexFile = async (href: string): Promise<Response> =>
+  fetchWithResponseTimeout(href, {}, yandexDownloadTimeoutMs())
 
 const getBasePath = () => {
   const base = process.env.YANDEX_DISK_BASE_PATH || '/'
