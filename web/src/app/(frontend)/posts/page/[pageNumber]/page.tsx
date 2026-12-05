@@ -10,6 +10,7 @@ import { HeaderThemeSetter } from '@/providers/HeaderTheme/HeaderThemeSetter'
 import { notFound } from 'next/navigation'
 import { Breadcrumbs } from '@/components/Breadcrumbs'
 import { AdminManageActions } from '@/components/AdminOverlay'
+import { readPositiveInt } from '@/utilities/numbers'
 import { withRetry } from '@/utilities/withRetry'
 
 export const revalidate = 600
@@ -22,11 +23,33 @@ type Args = {
 
 export default async function Page({ params: paramsPromise }: Args) {
   const { pageNumber } = await paramsPromise
+
+  // Номер страницы — по общему канону разбора числа (`readPositiveInt`):
+  // «число или числовая строка» — это номер страницы, всё остальное — нет.
+  //
+  // **Что было сломано.** Стояло `Number(pageNumber)` + `Number.isInteger(...)` —
+  // а это **приведение типа вместо проверки значения** (ровно тот класс, что
+  // закрыт в #1229 для `targetId` жалобы и в #1280 для чисел в теле
+  // публикации). `Number.isInteger` отсекает только «не-целое», а не
+  // «не-положительное» и не «не-помещается в счётчик Postgres»:
+  //
+  //   - `/posts/page/-1` → `Number('-1')` = -1, `isInteger(-1)` — истина →
+  //     `payload.find({ page: -1 })` → Payload оставляет `-1` как есть
+  //     (`sanitizedPage = page || 1`, а `-1` — истина) → Drizzle считает
+  //     `offset = (page - 1) * limit = -24` → Postgres: **«OFFSET must not be
+  //     negative»** → **500 на публичной странице**;
+  //   - `/posts/page/99999999999999999999` → `Number(...)` = 1e20,
+  //     `isInteger(1e20)` — истина → `offset = 1.2e21` → Postgres: **«bigint out
+  //     of range»** → **500 на публичной странице**.
+  //
+  // Канон проекта: «край = 404, а не 500». Теперь мусорный номер страницы —
+  // это 404 (страницы с таким номером не существует), и **база не трогается
+  // вовсе**: проверка стоит ДО `getPayload`, то есть на мусорный адрес мы не
+  // открываем соединение с БД.
+  const sanitizedPageNumber = readPositiveInt(pageNumber)
+  if (sanitizedPageNumber === null) notFound()
+
   const payload = await getPayload({ config: configPromise })
-
-  const sanitizedPageNumber = Number(pageNumber)
-
-  if (!Number.isInteger(sanitizedPageNumber)) notFound()
 
   // pool #040: ретрай транзиентного сбоя БД (бросает → ISR не кэширует пустым).
   const posts = await withRetry(() =>

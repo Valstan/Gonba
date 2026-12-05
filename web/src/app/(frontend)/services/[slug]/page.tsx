@@ -12,6 +12,7 @@ import { AdminOverlay } from '@/components/AdminOverlay'
 import { formatPrice } from '@/utilities/formatPrice'
 import { withRetry } from '@/utilities/withRetry'
 import { generateMeta } from '@/utilities/generateMeta'
+import { readSlugParam } from '@/utilities/slugParam'
 import { JsonLd } from '@/components/seo/JsonLd'
 import { serviceJsonLd } from '@/seo/jsonld'
 
@@ -40,17 +41,22 @@ type Args = {
 // Карточка услуги отдавалась без <title> (рекомендация Вебмастера 22.10).
 export async function generateMetadata({ params: paramsPromise }: Args): Promise<Metadata> {
   const { slug = '' } = await paramsPromise
-  const service = await queryServiceBySlug({ slug: decodeURIComponent(slug) })
+  // Slug из параметра маршрута — **уже декодирован Next** (`readSlugParam`).
+  // Повторный `decodeURIComponent` здесь был «вторым разбором уже разобранного»:
+  // slug с буквальным `%` ронял страницу в 500, а slug с буквальным `%XX`
+  // искался как другой адрес. См. `utilities/slugParam.ts`.
+  const slugParam = readSlugParam(slug)
+  const service = await queryServiceBySlug({ slug: slugParam })
 
   return generateMeta({ doc: service })
 }
 
 export default async function ServicePage({ params: paramsPromise }: Args) {
   const { slug = '' } = await paramsPromise
-  const decodedSlug = decodeURIComponent(slug)
-  const url = `/services/${decodedSlug}`
+  const slugParam = readSlugParam(slug)
+  const url = `/services/${slugParam}`
 
-  const service = await queryServiceBySlug({ slug: decodedSlug })
+  const service = await queryServiceBySlug({ slug: slugParam })
   if (!service) return <PayloadRedirects url={url} />
   const serviceEditUrl = `/admin/collections/services/${service.id}`
 
@@ -69,7 +75,7 @@ export default async function ServicePage({ params: paramsPromise }: Args) {
             items={[
               { href: '/', label: 'Главная' },
               { href: '/services', label: 'Сервисы' },
-              { label: service.title || decodedSlug },
+              { label: service.title || slugParam },
             ]}
           />
         </div>
