@@ -67,7 +67,10 @@ describe('#893 — таблица транслитерации VK живёт в 
     const route = read('app', 'api', 'vk-import', 'queue', '[id]', 'publish', 'route.ts')
 
     expect(route).toContain('vkPostSlug')
-    expect(route).toContain('matchesVkSlugFamily')
+    // Отбор «этот VK-пост уже на сайте?» переехал в общий модуль
+    // (промт КАРМАНА #1317): маршрут берёт его оттуда и не строит свой.
+    expect(route).toContain('findPublishedVkPost')
+    expect(route).not.toContain('matchesVkSlugFamily(')
     expect(route).not.toContain('translitMap')
     expect(route).not.toContain('toSlug')
   })
@@ -77,7 +80,9 @@ describe('#893 — таблица транслитерации VK живёт в 
 
     expect(autoSync).toContain("from './vkSlug'")
     expect(autoSync).toContain('vkPostSlug')
-    expect(autoSync).toContain('matchesVkSlugFamily')
+    // Тот же общий отбор «уже опубликован» (#1317) — копии правила не осталось.
+    expect(autoSync).toContain('findPublishedVkPost')
+    expect(autoSync).not.toContain('matchesVkSlugFamily(')
   })
 })
 

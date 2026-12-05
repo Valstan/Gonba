@@ -10,11 +10,16 @@ import { parseVkCommunityIdentifier } from './vk-auto-sync-resolve'
 import { classifyVkPost } from './vk-classifier'
 import { gatewayCall, isGatewayConfigured } from './vk-gateway'
 import {
-  matchesVkSlugFamily,
   vkPostSlug,
-  vkSlugNeedle,
   vkStableSlug,
 } from './vkSlug'
+import {
+  findPublishedVkPost,
+  isUniqueViolation,
+  type PublishedVkPost,
+  vkPostLockKey,
+  withVkPostLock,
+} from './vkPublish'
 
 /**
  * Задержка между запросами к VK API (мс)
@@ -834,18 +839,73 @@ export async function syncVkSource(
     // ручная публикация из очереди до 02.12 выдавала slug без префикса `vk-`, и её
     // посты автосинк не видел — то есть импортировал тот же VK-пост заново. Теперь
     // видно оба семейства, а якорный отбор не даёт склеить разные посты.
-    const candidates = await payload.find({
-      collection: 'posts',
-      overrideAccess: true,
-      depth: 0,
-      pagination: false,
-      select: { slug: true },
-      where: { slug: { like: vkSlugNeedle(groupId, newPost.id) } },
-    })
-    const existingDoc = candidates.docs.find((d) =>
-      matchesVkSlugFamily((d as { slug?: string | null }).slug, groupId, newPost.id),
+    //
+    // **Публикация под замком** (общее правило — `server/integrations/vkPublish.ts`):
+    // проверка «этот VK-пост уже на сайте?» и создание поста неразделимы. Иначе
+    // ручная публикация из очереди (тот же процесс) вклинивалась бы между ними —
+    // и один и тот же VK-пост попадал на сайт дважды, под двумя URL. Замок берут
+    // оба пути, и ключ у них общий: `vk:<groupId>:<postId>`.
+    const outcome = await withVkPostLock(
+      vkPostLockKey(groupId, newPost.id),
+      async (): Promise<
+        | { published: PublishedVkPost; postDoc?: undefined }
+        | { published?: undefined; postDoc: { id: number | string } }
+      > => {
+        const published = await findPublishedVkPost(payload, groupId, newPost.id)
+        if (published) return { published }
+
+        // Создаём пост
+        try {
+          const postDoc = await payload.create({
+            collection: 'posts',
+            overrideAccess: true,
+            data: {
+              title,
+              slug,
+              postType: postType || 'news',
+              project: Number(primaryProject.id),
+              relatedProjects: relatedProjectIds,
+              categories: uniqueCategoryIds,
+              content: buildVkPostContent(newPost.text, photoMediaIds, vkPostUrl(ownerId, newPost.id)),
+              ...(heroImageId ? { heroImage: heroImageId } : {}),
+              meta: {
+                title,
+                description: stripVkMarkup(newPost.text).substring(0, 150),
+                ...(heroImageId ? { image: heroImageId } : {}),
+              },
+              vkClassification: {
+                provider: classifier.provider,
+                model: classifier.model,
+                projectSlugs: classifier.projectSlugs,
+                categorySlugs: classifier.categorySlugs,
+                rationale: classifier.rationale,
+                // usage приходит только от живого вызова провайдера; у fallback его нет — ключ
+                // тогда не пишется вовсе, и SQL по usage считает ровно ответившие вызовы.
+                ...(classifier.usage ? { usage: classifier.usage } : {}),
+                sourceProjectSlug: String(project.slug),
+              },
+              _status: 'published',
+            },
+            context: {
+              disableRevalidate: true,
+            },
+          })
+          return { postDoc }
+        } catch (error) {
+          // Тот же slug занял кто-то ещё — то есть пост этого VK-поста уже на
+          // сайте. Раньше это было исключение, и **весь прогон источника**
+          // помечался ошибкой; теперь — штатная ветка «уже импортирован».
+          // Если уникальность нарушена на чём-то другом — ошибка настоящая, и
+          // она уходит наверх как прежде.
+          if (!isUniqueViolation(error)) throw error
+          const raced = await findPublishedVkPost(payload, groupId, newPost.id)
+          if (!raced) throw error
+          return { published: raced }
+        }
+      },
     )
-    if (existingDoc) {
+
+    if (outcome.published) {
       await payload.update({
         collection: 'vk-auto-sync',
         id: sourceId,
@@ -860,47 +920,12 @@ export async function syncVkSource(
       return {
         success: true,
         status: 'success',
-        message: `Пост vk_id=${newPost.id} уже импортирован ранее (slug=${(existingDoc as { slug?: string | null }).slug ?? slugStable})`,
+        message: `Пост vk_id=${newPost.id} уже импортирован ранее (slug=${outcome.published.slug ?? slugStable})`,
         postId: newPost.id,
       }
     }
 
-    // Создаём пост
-    const postDoc = await payload.create({
-      collection: 'posts',
-      overrideAccess: true,
-      data: {
-        title,
-        slug,
-        postType: postType || 'news',
-        project: Number(primaryProject.id),
-        relatedProjects: relatedProjectIds,
-        categories: uniqueCategoryIds,
-        content: buildVkPostContent(newPost.text, photoMediaIds, vkPostUrl(ownerId, newPost.id)),
-        ...(heroImageId ? { heroImage: heroImageId } : {}),
-        meta: {
-          title,
-          description: stripVkMarkup(newPost.text).substring(0, 150),
-          ...(heroImageId ? { image: heroImageId } : {}),
-        },
-        vkClassification: {
-          provider: classifier.provider,
-          model: classifier.model,
-          projectSlugs: classifier.projectSlugs,
-          categorySlugs: classifier.categorySlugs,
-          rationale: classifier.rationale,
-          // usage приходит только от живого вызова провайдера; у fallback его нет — ключ
-          // тогда не пишется вовсе, и SQL по usage считает ровно ответившие вызовы.
-          ...(classifier.usage ? { usage: classifier.usage } : {}),
-          sourceProjectSlug: String(project.slug),
-        },
-        _status: 'published',
-      },
-      context: {
-        disableRevalidate: true,
-      },
-    })
-
+    const postDoc = outcome.postDoc
     const createdPostId = typeof postDoc.id === 'number' ? postDoc.id : Number(postDoc.id)
 
     // Все фото поста → в галерею проекта (без дублей по media id).

@@ -3,12 +3,14 @@ import { getPayload } from 'payload'
 
 import { requireAdmin } from '@/server/auth/requireAdmin'
 import { hasAnyRole, VK_IMPORT_QUEUE_ROLES } from '@/server/auth/roles'
+import { vkPostSlug, vkStableSlug } from '@/server/integrations/vkSlug'
 import {
-  matchesVkSlugFamily,
-  vkPostSlug,
-  vkSlugNeedle,
-  vkStableSlug,
-} from '@/server/integrations/vkSlug'
+  findPublishedVkPost,
+  isUniqueViolation,
+  type PublishedVkPost,
+  vkPostLockKey,
+  withVkPostLock,
+} from '@/server/integrations/vkPublish'
 import { readJsonObject } from '@/utilities/requestBody'
 import { readQueueId } from '@/server/vk-import/queueId'
 
@@ -161,91 +163,119 @@ export async function POST(request: Request, context: QueueRouteContext) {
     return Response.json({ error: 'Queue entry has no VK identity (sourceGroupId/sourcePostId)' }, { status: 400 })
   }
 
-  // **Анти-дубль.** Тот же VK-пост мог быть уже опубликован — автосинком или
-  // прошлой ручной публикацией. Раньше проверка сравнивала ТОЧНЫЙ полный slug,
-  // а slug'ы двух путей не совпадали (у автосинка `vk-<group>-<post>-…`, здесь
-  // было `<group>-<post>-…`), поэтому один и тот же пост получал две записи на
-  // сайте. Теперь оба пути пользуются одним семейством ключей, и якорный матч
-  // узнаёт оба формата (включая legacy — посты, опубликованные до 02.12).
-  const existingCandidates = await payload.find({
-    collection: 'posts',
-    overrideAccess: true,
-    depth: 0,
-    pagination: false,
-    select: { slug: true },
-    where: { slug: { like: vkSlugNeedle(sourceGroupId, sourcePostId) } },
-  })
-  const existingDoc = existingCandidates.docs.find((d) =>
-    matchesVkSlugFamily((d as { slug?: string | null }).slug, sourceGroupId, sourcePostId),
-  )
-  if (existingDoc) {
-    // Пост уже на сайте — второй раз его не создаём. Запись очереди привязываем
-    // к существующему посту, чтобы оператор не публиковал её снова.
-    const existingPostId = Number((existingDoc as { id?: number }).id)
+  // Запись очереди привязываем к уже опубликованному посту: второй раз его не
+  // создаём, и оператор не публикует запись снова.
+  const linkToExistingPost = async (published: PublishedVkPost) => {
     await payload.update({
       collection: 'vkImportQueue',
       id: queueEntry.id,
       overrideAccess: true,
       data: {
         status: 'published',
-        publishedPostId: existingPostId,
+        publishedPostId: published.id,
       },
     })
     return Response.json({
       ok: true,
       duplicate: true,
       queueId,
-      postId: existingPostId,
-      slug: (existingDoc as { slug?: string | null }).slug ?? vkStableSlug(sourceGroupId, sourcePostId),
+      postId: published.id,
+      slug: published.slug ?? vkStableSlug(sourceGroupId, sourcePostId),
     })
   }
 
-  const categoryId = await ensureCategory(payload, targetSectionSlug)
-  if (!Number.isFinite(categoryId)) {
-    return Response.json({ error: 'Failed to resolve section category' }, { status: 500 })
-  }
+  // **Публикация под замком.** Проверка «этот VK-пост уже на сайте?» и создание
+  // поста должны быть неразделимы: между ними вклинивается другой путь
+  // публикации (автосинк живёт в этом же процессе) — и тот же VK-пост попадал
+  // на сайт дважды, под двумя URL. Правило отбора — одно место
+  // (`server/integrations/vkPublish.ts`), замок — на ключ `vk:<group>:<post>`,
+  // общий для обоих путей.
+  //
+  // Поведение прежнее: дубликат → ветка «уже опубликован», свободный slug →
+  // пост, занятый slug посторонним постом → суффикс `-2`, `-3`…
+  const outcome = await withVkPostLock(
+    vkPostLockKey(sourceGroupId, sourcePostId),
+    async (): Promise<
+      | { kind: 'duplicate'; published: PublishedVkPost }
+      | { kind: 'created'; post: { id: number | string }; slug: string }
+      | { kind: 'error'; response: Response }
+    > => {
+      // **Анти-дубль.** Тот же VK-пост мог быть уже опубликован — автосинком или
+      // прошлой ручной публикацией. Раньше проверка сравнивала ТОЧНЫЙ полный slug,
+      // а slug'ы двух путей не совпадали (у автосинка `vk-<group>-<post>-…`, здесь
+      // было `<group>-<post>-…`), поэтому один и тот же пост получал две записи на
+      // сайте. Теперь оба пути пользуются одним семейством ключей, и якорный матч
+      // узнаёт оба формата (включая legacy — посты, опубликованные до 02.12).
+      const published = await findPublishedVkPost(payload, sourceGroupId, sourcePostId)
+      if (published) return { kind: 'duplicate', published }
 
-  // Канонический slug — те же правила, что у автосинка (`server/integrations/vkSlug.ts`).
-  // Счётчик на конце — на случай, если такой slug занят посторонним постом.
-  const baseSlug = vkPostSlug(sourceGroupId, sourcePostId, queueEntry.title || 'vk-post')
-  let slug = baseSlug
-  let suffix = 1
-  while (true) {
-    const existing = await payload.find({
-      collection: 'posts',
-      limit: 1,
-      overrideAccess: true,
-      where: { slug: { equals: slug } },
-    })
-    if (!existing.docs.length) break
-    suffix += 1
-    slug = `${baseSlug}-${suffix}`
-  }
+      const categoryId = await ensureCategory(payload, targetSectionSlug)
+      if (!Number.isFinite(categoryId)) {
+        return {
+          kind: 'error',
+          response: Response.json({ error: 'Failed to resolve section category' }, { status: 500 }),
+        }
+      }
 
-  const heroImageId = toHeroImageId(queueEntry.heroImage)
-  const text = queueEntry.text || ''
-  const post = await payload.create({
-    collection: 'posts',
-    overrideAccess: true,
-    data: {
-      title: queueEntry.title || 'Пост VK',
-      slug,
-      postType: 'news',
-      categories: [categoryId],
-      content: richTextFromText(text),
-      heroImage: heroImageId,
-      meta: {
-        title: queueEntry.title || 'Пост VK',
-        description: queueEntry.previewText || '',
-        ...(heroImageId ? { image: heroImageId } : {}),
-      },
-      _status: 'published',
-      publishedAt: new Date().toISOString(),
+      // Канонический slug — те же правила, что у автосинка (`server/integrations/vkSlug.ts`).
+      // Счётчик на конце — на случай, если такой slug занят посторонним постом.
+      const baseSlug = vkPostSlug(sourceGroupId, sourcePostId, queueEntry.title || 'vk-post')
+      let slug = baseSlug
+      let suffix = 1
+      while (true) {
+        const existing = await payload.find({
+          collection: 'posts',
+          limit: 1,
+          overrideAccess: true,
+          where: { slug: { equals: slug } },
+        })
+        if (!existing.docs.length) break
+        suffix += 1
+        slug = `${baseSlug}-${suffix}`
+      }
+
+      const heroImageId = toHeroImageId(queueEntry.heroImage)
+      const text = queueEntry.text || ''
+      try {
+        const post = await payload.create({
+          collection: 'posts',
+          overrideAccess: true,
+          data: {
+            title: queueEntry.title || 'Пост VK',
+            slug,
+            postType: 'news',
+            categories: [categoryId],
+            content: richTextFromText(text),
+            heroImage: heroImageId,
+            meta: {
+              title: queueEntry.title || 'Пост VK',
+              description: queueEntry.previewText || '',
+              ...(heroImageId ? { image: heroImageId } : {}),
+            },
+            _status: 'published',
+            publishedAt: new Date().toISOString(),
+          },
+          context: {
+            disableRevalidate: true,
+          },
+        })
+        return { kind: 'created', post, slug }
+      } catch (error) {
+        // Тот же slug уже занят — то есть пост того же VK-поста успел создать
+        // кто-то ещё (гонка). Раньше это выходило наружу как 500; теперь —
+        // штатная ветка «уже опубликован»: пост на сайте есть, второй раз его
+        // не создаём. Если же уникальность нарушена на чём-то другом — ошибка
+        // настоящая, и она уходит наружу как прежде.
+        if (!isUniqueViolation(error)) throw error
+        const raced = await findPublishedVkPost(payload, sourceGroupId, sourcePostId)
+        if (!raced) throw error
+        return { kind: 'duplicate', published: raced }
+      }
     },
-    context: {
-      disableRevalidate: true,
-    },
-  })
+  )
+
+  if (outcome.kind === 'error') return outcome.response
+  if (outcome.kind === 'duplicate') return linkToExistingPost(outcome.published)
 
   await payload.update({
     collection: 'vkImportQueue',
@@ -253,9 +283,15 @@ export async function POST(request: Request, context: QueueRouteContext) {
     overrideAccess: true,
     data: {
       status: 'published',
-      publishedPostId: Number(post.id),
+      publishedPostId: Number(outcome.post.id),
     },
   })
 
-  return Response.json({ ok: true, duplicate: false, queueId, postId: post.id, slug })
+  return Response.json({
+    ok: true,
+    duplicate: false,
+    queueId,
+    postId: outcome.post.id,
+    slug: outcome.slug,
+  })
 }
