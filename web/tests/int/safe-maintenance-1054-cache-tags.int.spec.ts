@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync, statSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { join, relative as relativePath } from 'node:path'
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -69,18 +69,9 @@ import { revalidateFooter } from '@/Footer/hooks/revalidateFooter'
 import { revalidateHeader } from '@/Header/hooks/revalidateHeader'
 import { globalCacheTag } from '@/utilities/cacheTags'
 import { getCachedGlobal } from '@/utilities/getGlobals'
+import { walk } from './helpers/sourceTree'
 
 const SRC = join(__dirname, '..', '..', 'src')
-
-const walk = (dir: string): string[] => {
-  const found: string[] = []
-  for (const entry of readdirSync(dir)) {
-    const full = join(dir, entry)
-    if (statSync(full).isDirectory()) found.push(...walk(full))
-    else if (/\.(ts|tsx)$/.test(entry)) found.push(full)
-  }
-  return found
-}
 
 const read = (file: string) => readFileSync(file, 'utf8')
 

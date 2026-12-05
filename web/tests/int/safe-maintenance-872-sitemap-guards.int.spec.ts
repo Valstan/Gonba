@@ -1,9 +1,13 @@
-import { readFileSync, readdirSync, statSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { describe, expect, it } from 'vitest'
+import { walk } from './helpers/sourceTree'
+
+/** Расширения, которые обходит этот гарт (не только TypeScript). */
+const SCAN_EXTENSIONS = ['.ts', '.tsx', '.cjs', '.mjs', '.js']
 
 /**
  * Промт КАРМАНА #872 — «безопасное обслуживание». Сторожевые гварды слоя карт.
@@ -43,19 +47,6 @@ const read = (...parts: string[]): string => readFileSync(path.join(SRC, ...part
 const stripComments = (text: string): string =>
   text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"\\])\/\/.*$/gm, '$1')
 
-const walk = (dir: string, out: string[] = []): string[] => {
-  for (const entry of readdirSync(dir)) {
-    const full = path.join(dir, entry)
-    if (statSync(full).isDirectory()) {
-      if (entry === 'node_modules' || entry === '.next') continue
-      walk(full, out)
-    } else if (/\.(ts|tsx|cjs|mjs|js)$/.test(entry)) {
-      out.push(full)
-    }
-  }
-  return out
-}
-
 const SITEMAP_ROUTES = [
   ['app', '(frontend)', '(sitemaps)', 'pages-sitemap.xml', 'route.ts'],
   ['app', '(frontend)', '(sitemaps)', 'posts-sitemap.xml', 'route.ts'],
@@ -88,7 +79,7 @@ describe('#872 — базовый адрес сайта выводится в о
 
   it('запасной серверный адрес выводится только в siteFacts.cjs', () => {
     const offenders: string[] = []
-    for (const file of walk(SRC)) {
+    for (const file of walk(SRC, SCAN_EXTENSIONS)) {
       const relative = path.relative(WEB_ROOT, file).replace(/\\/g, '/')
       if (relative === 'src/utilities/siteFacts.cjs') continue
       const text = stripComments(readFileSync(file, 'utf8'))

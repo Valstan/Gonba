@@ -1,21 +1,12 @@
-import { readFileSync, readdirSync, statSync } from 'node:fs'
-import { join, relative as relativePath } from 'node:path'
+import { join } from 'node:path'
 
 import type { Payload } from 'payload'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-/**
- * Область обхода — **общая** с гартом #1352 (`helpers/serverScope.ts`).
- *
- * Область расширена 05.12 (промт КАРМАНА #1352): прежде она была только
- * каталогами (`server`, `app/api`, `app/yadisk-api`, `endpoints`), и дефект в
- * `utilities/getMeUser.ts` — выброшенное тело ответа **плюс** отсутствие
- * предела ожидания — остался **невидимым**: гарт был честно зелёный, потому
- * что смотрел не туда. `src/app/(frontend)` и `src/components` в область **не
- * входят** — там выбрасываемое тело закрывает сам браузер.
- */
+import { findDiscardedResponseOffenders } from './helpers/serverRules'
 import { serverFiles } from './helpers/serverScope'
+import { codeOf, read, relative, srcFiles } from './helpers/sourceTree'
 
 /**
  * Промт КАРМАНА #1265 — «безопасное обслуживание». Слой внешних клиентов:
@@ -83,73 +74,15 @@ const makeReadableResponse = (status: number, body: string) => {
 
 const SRC = join(__dirname, '..', '..', 'src')
 
-const walk = (dir: string): string[] => {
-  const found: string[] = []
-  for (const entry of readdirSync(dir)) {
-    const full = join(dir, entry)
-    if (statSync(full).isDirectory()) found.push(...walk(full))
-    else if (/\.(ts|tsx)$/.test(entry)) found.push(full)
-  }
-  return found
-}
-
 /**
- * Убирает комментарии, чтобы гвард смотрел на **код**, а не на текст.
+ * Серверные файлы: код, исполняемый в Node, — см. `helpers/serverScope.ts`.
  *
- * Без этого гарт ловил бы сам себя: в докстрингах объясняется, какие правила
- * были до правки, — и это выглядело бы как нарушение. Комментарий — не
- * правило; правило — то, что исполняется.
+ * **Область расширена 05.12 (промт КАРМАНА #1352)** до «каталог **или**
+ * маркер серверного рантайма Next» и **05.12 (промт КАРМАНА #1366)** — до
+ * «весь серверный код по графу импортов»: прежняя область покрывала 106
+ * файлов из 426, то есть четверть кода, который правила касаются, — и гарт
+ * был честно зелёный, потому что смотрел не туда.
  */
-const stripComments = (text: string): string =>
-  text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"\\])\/\/.*$/gm, '$1')
-
-const read = (file: string) => readFileSync(file, 'utf8')
-
-const relative = (file: string) => relativePath(SRC, file).split(/[\\/]/).join('/')
-
-const files = walk(SRC)
-
-/**
- * Серверные файлы: корни, где код исполняется в Node, **плюс** модули вне
- * этих корней, которые тянут серверный рантайм Next (`next/headers`,
- * `next/server`, `next/cache`) — см. `helpers/serverScope.ts`.
- *
- * **Область расширена 05.12 (промт КАРМАНА #1352).** Прежде область была
- * только каталогами (`server`, `app/api`, `app/yadisk-api`, `endpoints`), и
- * дефект в `utilities/getMeUser.ts` (выброшенное тело ответа **плюс**
- * отсутствие предела ожидания) остался **невидимым**: гарт был честно зелёный,
- * потому что смотрел не туда. `src/app/(frontend)` и `src/components` в
- * область **не входят** — там выбрасываемое тело закрывает сам браузер.
- */
-
-/**
- * Текст ветки, которая начинается с проверки `!x.ok`: до конца `if`-блока либо
- * до конца однострочного утверждения.
- *
- * Именно **ветка**, а не весь файл: иначе проверка «тело прочитано» satisfied-илась
- * бы чужим `res.json()` из соседней ветки — и откат правки в одной ветке остался
- * бы зелёным (замер 05.12: так и вышло в первой версии гарта).
- */
-const branchAfter = (code: string, index: number): string => {
-  let depth = 0
-  let sawBlock = false
-  for (let i = index; i < code.length && i < index + 600; i++) {
-    const ch = code[i]
-    if (ch === '{') {
-      depth += 1
-      sawBlock = true
-      continue
-    }
-    if (ch === '}') {
-      if (!sawBlock) return code.slice(index, i)
-      depth -= 1
-      if (depth === 0) return code.slice(index, i + 1)
-      continue
-    }
-    if (ch === ';' && depth === 0) return code.slice(index, i + 1)
-  }
-  return code.slice(index, index + 600)
-}
 
 /* ─────────────── 1. помощник освобождает тело выбрасываемого ответа ─────────────── */
 
@@ -294,13 +227,13 @@ describe('#1265 — автосинк и классификатор освобо�
 
 describe('#1265 — правило «ответ, который выбрасываем, освобождаем» — по одному месту', () => {
   it('обход исходников что-то нашёл — иначе проверки ниже декоративны', () => {
-    expect(files.length).toBeGreaterThan(50)
+    expect(srcFiles().length).toBeGreaterThan(50)
     expect(serverFiles.length).toBeGreaterThan(20)
   })
 
   it('правило объявлено ровно в одном файле проекта', () => {
-    const offenders = files
-      .filter((file) => /(?:export\s+)?const\s+releaseResponseBody\b/.test(stripComments(read(file))))
+    const offenders = srcFiles()
+      .filter((file) => /(?:export\s+)?const\s+releaseResponseBody\b/.test(codeOf(file)))
       .map(relative)
 
     expect(offenders).toEqual(['server/http/releaseResponseBody.ts'])
@@ -313,32 +246,10 @@ describe('#1265 — правило «ответ, который выбрасыв
   })
 
   it('ни один серверный клиент не выбрасывает ответ, не прочитав тело', () => {
-    const offenders: string[] = []
-
-    for (const file of serverFiles) {
-      const code = stripComments(read(file))
-
-      // Переменные-ответы: то, что пришло из `fetch` (или клиента поверх него).
-      const responseVars = new Set<string>()
-      for (const match of code.matchAll(
-        /\b(\w+)\s*=\s*await\s+(?:fetchYandexFile|yandexFetch|fetchImpl|fetch)\b/g,
-      )) {
-        responseVars.add(match[1] as string)
-      }
-
-      for (const name of responseVars) {
-        for (const match of code.matchAll(new RegExp(`!${name}\\.ok`, 'g'))) {
-          const branch = branchAfter(code, match.index)
-          const readsBody = new RegExp(`${name}\\.(?:text|json|arrayBuffer|blob)\\(`).test(branch)
-          const releases = branch.includes(`releaseResponseBody(${name})`)
-          if (!readsBody && !releases) {
-            offenders.push(`${relative(file)} → ${name}`)
-          }
-        }
-      }
-    }
-
-    expect(offenders).toEqual([])
+    // Само правило объявлено в одном месте — `helpers/serverRules.ts`
+    // (промт КАРМАНА #1366): копия разбора исходника в этом файле разошлась
+    // бы с копией в гарте #1352.
+    expect(findDiscardedResponseOffenders(serverFiles)).toEqual([])
   })
 })
 
@@ -354,10 +265,10 @@ describe('#1265 — ключ шлюза читается по требовани
   })
 
   it('ключ не захватывается в константу на импорте', () => {
-    const offenders = files
+    const offenders = srcFiles()
       .filter((file) =>
         /(?:^|\n)\s*(?:export\s+)?const\s+\w+\s*=\s*process\.env\.SARAFAN_GATEWAY_KEY/.test(
-          stripComments(read(file)),
+          codeOf(file),
         ),
       )
       .map(relative)

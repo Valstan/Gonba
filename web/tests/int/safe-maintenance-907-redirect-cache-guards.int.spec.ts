@@ -1,8 +1,12 @@
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { describe, expect, it } from 'vitest'
+import { walk } from './helpers/sourceTree'
+
+/** Расширения, которые обходит этот гарт (не только TypeScript). */
+const SCAN_EXTENSIONS = ['.ts', '.tsx', '.cjs', '.mjs', '.js']
 
 /**
  * Промт КАРМАНА #907 — «безопасное обслуживание». Сторожевые гварды контура
@@ -41,19 +45,6 @@ const read = (...parts: string[]): string => readFileSync(path.join(SRC, ...part
 const stripComments = (text: string): string =>
   text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"\\])\/\/.*$/gm, '$1')
 
-const walk = (dir: string, out: string[] = []): string[] => {
-  for (const entry of readdirSync(dir)) {
-    const full = path.join(dir, entry)
-    if (statSync(full).isDirectory()) {
-      if (entry === 'node_modules' || entry === '.next') continue
-      walk(full, out)
-    } else if (/\.(ts|tsx|cjs|mjs|js)$/.test(entry)) {
-      out.push(full)
-    }
-  }
-  return out
-}
-
 const CANON = path.join('utilities', 'cacheTags.ts')
 
 describe('#907 — теги кэша объявлены в одном месте', () => {
@@ -73,7 +64,7 @@ describe('#907 — теги кэша объявлены в одном месте
     ]
 
     const offenders: string[] = []
-    for (const file of walk(SRC)) {
+    for (const file of walk(SRC, SCAN_EXTENSIONS)) {
       const relative = path.relative(WEB_ROOT, file).replace(/\\/g, '/')
       if (relative === `src/${CANON.split(path.sep).join('/')}`) continue
       const text = stripComments(readFileSync(file, 'utf8'))
@@ -94,7 +85,7 @@ describe('#907 — теги кэша объявлены в одном месте
 
   it('личный тег кэша документа не собирается руками вне общего модуля', () => {
     const offenders: string[] = []
-    for (const file of walk(SRC)) {
+    for (const file of walk(SRC, SCAN_EXTENSIONS)) {
       const relative = path.relative(WEB_ROOT, file).replace(/\\/g, '/')
       if (relative === `src/${CANON.split(path.sep).join('/')}`) continue
       const text = stripComments(readFileSync(file, 'utf8'))

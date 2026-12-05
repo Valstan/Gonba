@@ -4,13 +4,9 @@ import type { Payload } from 'payload'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import {
-  files,
-  read,
-  relative,
-  serverFiles,
-  stripComments,
-} from './helpers/serverScope'
+import { findUnboundedFetchOffenders } from './helpers/serverRules'
+import { serverFiles } from './helpers/serverScope'
+import { codeOf, read, relative, srcFiles } from './helpers/sourceTree'
 
 /**
  * Промт КАРМАНА #1352 — «безопасное обслуживание». Слой внешних ответов:
@@ -113,49 +109,6 @@ const SRC = join(__dirname, '..', '..', 'src')
 
 /** Модуль, в котором живёт сам примитив — он и есть единственное исключение. */
 const PRIMITIVE_FILE = 'server/http/fetchWithResponseTimeout.ts'
-
-/**
- * Текст аргументов вызова: от открывающей скобки до парной закрывающей.
- *
- * Строки пропускаются целиком — иначе скобка внутри строки (`'a)b'`) сбила бы
- * счётчик и гарт смотрел бы не туда.
- */
-const callArguments = (code: string, openParen: number): string => {
-  let depth = 0
-  let quote: string | null = null
-  for (let i = openParen; i < code.length; i++) {
-    const ch = code[i]
-    if (quote) {
-      if (ch === '\\') {
-        i += 1
-        continue
-      }
-      if (ch === quote) quote = null
-      continue
-    }
-    if (ch === "'" || ch === '"' || ch === '`') {
-      quote = ch
-      continue
-    }
-    if (ch === '(') {
-      depth += 1
-      continue
-    }
-    if (ch === ')') {
-      depth -= 1
-      if (depth === 0) return code.slice(openParen + 1, i)
-    }
-  }
-  return code.slice(openParen + 1)
-}
-
-/**
- * Вызовы `fetch` — но **не** `fetchWithResponseTimeout` и не `fetchYandexFile`.
- *
- * Имена с префиксом отсекаются требованием открывающей скобки сразу после
- * имени: в `fetchWithResponseTimeout(` после `fetch` идёт `W`, а не `(`.
- */
-const FETCH_CALL = /(?<![\w$])(fetch|fetchImpl)\s*\(/g
 
 /* ─────────────── 1. общий примитив предела ожидания ответа ─────────────── */
 
@@ -354,7 +307,7 @@ describe('#1352 — самозапрос /api/users/me: предел ожида�
 
 describe('#1352 — правило «предел ожидания ответа» живёт в одном файле', () => {
   it('обход что-то нашёл — иначе проверки ниже декоративны', () => {
-    expect(files.length).toBeGreaterThan(50)
+    expect(srcFiles().length).toBeGreaterThan(50)
     expect(serverFiles.length).toBeGreaterThan(20)
   })
 
@@ -366,11 +319,9 @@ describe('#1352 — правило «предел ожидания ответа�
   })
 
   it('примитив объявлен ровно в одном файле проекта', () => {
-    const offenders = files
+    const offenders = srcFiles()
       .filter((file) =>
-        /(?:export\s+)?(?:const|async function)\s+fetchWithResponseTimeout\b/.test(
-          stripComments(read(file)),
-        ),
+        /(?:export\s+)?(?:const|async function)\s+fetchWithResponseTimeout\b/.test(codeOf(file)),
       )
       .map(relative)
 
@@ -396,30 +347,9 @@ describe('#1352 — правило «предел ожидания ответа�
   })
 
   it('в серверном коде нет обращения к внешнему сервису без предела ожидания', () => {
-    const offenders: string[] = []
-
-    for (const file of serverFiles) {
-      const rel = relative(file)
-      if (rel === PRIMITIVE_FILE) continue
-      const code = stripComments(read(file))
-
-      for (const match of code.matchAll(FETCH_CALL)) {
-        const openParen = (match.index ?? 0) + match[0].length - 1
-        const args = callArguments(code, openParen)
-
-        const hasSignal = /\bsignal\s*:/.test(args)
-        if (!hasSignal) {
-          offenders.push(`${rel} → ${match[1]}(...)`)
-          continue
-        }
-        // `signal: controller.signal` — предел есть только если контроллер
-        // действительно обрывается по таймеру.
-        if (/controller\.signal/.test(args) && !/controller\.abort\(/.test(code)) {
-          offenders.push(`${rel} → ${match[1]}(...) без controller.abort()`)
-        }
-      }
-    }
-
-    expect(offenders).toEqual([])
+    // Само правило объявлено в одном месте — `helpers/serverRules.ts`
+    // (промт КАРМАНА #1366): копия разбора исходника в этом файле разошлась
+    // бы с копией в гарте #1265.
+    expect(findUnboundedFetchOffenders(serverFiles, PRIMITIVE_FILE)).toEqual([])
   })
 })

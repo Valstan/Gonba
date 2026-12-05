@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync, statSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { join, relative as relativePath } from 'node:path'
 
 import { describe, expect, it } from 'vitest'
@@ -20,6 +20,7 @@ import {
   summarizeOrderFailures,
 } from '@/app/(frontend)/projects/orderPersistence'
 import { mediaProxyUrl } from '@/utilities/mediaPath'
+import { walk } from './helpers/sourceTree'
 
 /**
  * Промт КАРМАНА #1125 — «безопасное обслуживание». Клиентские контуры:
@@ -55,16 +56,6 @@ import { mediaProxyUrl } from '@/utilities/mediaPath'
  */
 
 const SRC = join(__dirname, '..', '..', 'src')
-
-const walk = (dir: string): string[] => {
-  const found: string[] = []
-  for (const entry of readdirSync(dir)) {
-    const full = join(dir, entry)
-    if (statSync(full).isDirectory()) found.push(...walk(full))
-    else if (/\.(ts|tsx)$/.test(entry)) found.push(full)
-  }
-  return found
-}
 
 const read = (file: string) => readFileSync(file, 'utf8')
 

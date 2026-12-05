@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync, statSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { join, relative as relativePath } from 'node:path'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { yandexDiskErrorResponse, YandexDiskError } from '@/server/integrations/yandex-disk'
 import { readPositiveInt } from '@/utilities/numbers'
 import { saveViaApi } from '@/utilities/saveViaApi'
+import { walk } from './helpers/sourceTree'
 
 /**
  * Промт КАРМАНА #1141 — «безопасное обслуживание». Контуры правок и медиатеки:
@@ -56,16 +57,6 @@ vi.mock('payload', () => ({
 }))
 
 const SRC = join(__dirname, '..', '..', 'src')
-
-const walk = (dir: string): string[] => {
-  const found: string[] = []
-  for (const entry of readdirSync(dir)) {
-    const full = join(dir, entry)
-    if (statSync(full).isDirectory()) found.push(...walk(full))
-    else if (/\.(ts|tsx)$/.test(entry)) found.push(full)
-  }
-  return found
-}
 
 const sourceOf = (path: string) => readFileSync(join(SRC, path), 'utf8')
 
