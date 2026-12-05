@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync, statSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -16,6 +16,10 @@ import { rateLimitReaction } from '@/server/ugc/hooks/rateLimitReaction'
 import { rateLimitReport } from '@/server/ugc/hooks/rateLimitReport'
 import { rateLimitSubmission } from '@/server/ugc/hooks/rateLimitSubmission'
 import { rateLimitView } from '@/server/ugc/hooks/rateLimitView'
+import { walk } from './helpers/sourceTree'
+
+/** Расширения, которые обходит этот гарт (не только TypeScript). */
+const SCAN_EXTENSIONS = ['.ts', '.tsx', '.mjs']
 
 /**
  * Промт КАРМАНА #872 — «безопасное обслуживание».
@@ -292,19 +296,6 @@ const WEB_ROOT = path.resolve(HERE, '../..')
 
 const SCAN_ROOTS = ['src', 'tests', 'scripts']
 
-const walk = (dir: string, out: string[] = []): string[] => {
-  for (const entry of readdirSync(dir)) {
-    const full = path.join(dir, entry)
-    if (statSync(full).isDirectory()) {
-      if (entry === 'node_modules' || entry === '.next') continue
-      walk(full, out)
-    } else if (/\.(ts|tsx|mjs)$/.test(entry)) {
-      out.push(full)
-    }
-  }
-  return out
-}
-
 /**
  * Слово со смешанными алфавитами: ≥2 букв одного алфавита и ≥1 буква другого.
  *
@@ -322,7 +313,9 @@ const isMixedScriptWord = (word: string): boolean => {
 
 describe('#872 — в русских словах исходников нет латинских букв', () => {
   it('ни одно слово в web/src, web/tests, web/scripts не мешает алфавиты', () => {
-    const files = SCAN_ROOTS.flatMap((rootName) => walk(path.join(WEB_ROOT, rootName)))
+    const files = SCAN_ROOTS.flatMap((rootName) =>
+      walk(path.join(WEB_ROOT, rootName), SCAN_EXTENSIONS),
+    )
     const offenders: string[] = []
 
     for (const file of files) {

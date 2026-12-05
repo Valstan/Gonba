@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync, statSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -11,6 +11,7 @@ import {
   vkPostLockKey,
   withVkPostLock,
 } from '@/server/integrations/vkPublish'
+import { walk } from './helpers/sourceTree'
 
 /**
  * Промт КАРМАНА #1317 — «безопасное обслуживание». Публикация VK-поста:
@@ -33,19 +34,6 @@ import {
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const WEB_ROOT = path.resolve(HERE, '../..')
 const SRC = path.join(WEB_ROOT, 'src')
-
-const walk = (dir: string, out: string[] = []): string[] => {
-  for (const entry of readdirSync(dir)) {
-    const full = path.join(dir, entry)
-    if (statSync(full).isDirectory()) {
-      if (entry === 'node_modules' || entry === '.next') continue
-      walk(full, out)
-    } else if (/\.(ts|tsx)$/.test(entry)) {
-      out.push(full)
-    }
-  }
-  return out
-}
 
 const rel = (file: string): string => path.relative(WEB_ROOT, file).replace(/\\/g, '/')
 

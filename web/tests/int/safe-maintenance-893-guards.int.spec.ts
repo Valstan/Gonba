@@ -1,8 +1,9 @@
-import { readFileSync, readdirSync, statSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { describe, expect, it } from 'vitest'
+import { walk } from './helpers/sourceTree'
 
 /**
  * Промт КАРМАНА #893 — «безопасное обслуживание». Сторожевые гварды.
@@ -27,19 +28,6 @@ const WEB_ROOT = path.resolve(HERE, '../..')
 const SRC = path.join(WEB_ROOT, 'src')
 
 const read = (...parts: string[]): string => readFileSync(path.join(SRC, ...parts), 'utf8')
-
-const walk = (dir: string, out: string[] = []): string[] => {
-  for (const entry of readdirSync(dir)) {
-    const full = path.join(dir, entry)
-    if (statSync(full).isDirectory()) {
-      if (entry === 'node_modules' || entry === '.next') continue
-      walk(full, out)
-    } else if (/\.(ts|tsx)$/.test(entry)) {
-      out.push(full)
-    }
-  }
-  return out
-}
 
 describe('#893 — таблица транслитерации VK живёт в одном месте', () => {
   it('в src ровно одна таблица транслитерации — server/integrations/vkSlug.ts', () => {

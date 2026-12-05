@@ -1,8 +1,9 @@
-import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { walk as filesUnder } from './helpers/sourceTree'
 
 /**
  * Промт КАРМАНА #1301 — «безопасное обслуживание». Контур **разбора URL-входа на
@@ -124,15 +125,6 @@ const codeOf = (relativePath: string): string => {
 }
 
 /** Все файлы каталога (рекурсивно) — чтобы проверить «копий правила не осталось». */
-const filesUnder = (dir: string): string[] => {
-  const out: string[] = []
-  for (const entry of readdirSync(dir)) {
-    const full = join(dir, entry)
-    if (statSync(full).isDirectory()) out.push(...filesUnder(full))
-    else if (/\.(ts|tsx)$/.test(entry)) out.push(full)
-  }
-  return out
-}
 
 /** Матчер Next — ровно тот, которым сервер разбирает сегмент пути. */
 const nextRequire = createRequire(import.meta.url)

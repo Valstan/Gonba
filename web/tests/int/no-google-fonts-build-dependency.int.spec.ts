@@ -1,7 +1,11 @@
-import { readFileSync, readdirSync, statSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { describe, expect, it } from 'vitest'
+import { walk } from './helpers/sourceTree'
+
+/** Расширения, которые обходит этот гарт (не только TypeScript). */
+const SCAN_EXTENSIONS = ['.ts', '.tsx', '.css', '.scss', '.js', '.jsx', '.mjs']
 
 /**
  * Инвариант сборки: шрифты сайта — свои (`public/fonts` + `fonts.css`), а не
@@ -22,18 +26,8 @@ import { describe, expect, it } from 'vitest'
  */
 const SRC = join(__dirname, '..', '..', 'src')
 
-const walk = (dir: string): string[] => {
-  const found: string[] = []
-  for (const entry of readdirSync(dir)) {
-    const full = join(dir, entry)
-    if (statSync(full).isDirectory()) found.push(...walk(full))
-    else if (/\.(ts|tsx|css|scss|js|jsx|mjs)$/.test(entry)) found.push(full)
-  }
-  return found
-}
-
 describe('шрифты: сборка не ходит в CDN Google', () => {
-  const files = walk(SRC)
+  const files = walk(SRC, SCAN_EXTENSIONS)
 
   it('обход исходников что-то нашёл — иначе проверка ниже декоративна', () => {
     expect(files.length).toBeGreaterThan(100)

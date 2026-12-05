@@ -1,7 +1,8 @@
-import { readFileSync, readdirSync, statSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { describe, expect, it } from 'vitest'
+import { walk } from './helpers/sourceTree'
 
 /**
  * Инварианты, заведённые состязательным аудитом 2026-10-18. Каждый — про класс,
@@ -13,16 +14,6 @@ import { describe, expect, it } from 'vitest'
  */
 
 const SRC = join(__dirname, '..', '..', 'src')
-
-const walk = (dir: string): string[] => {
-  const found: string[] = []
-  for (const entry of readdirSync(dir)) {
-    const full = join(dir, entry)
-    if (statSync(full).isDirectory()) found.push(...walk(full))
-    else if (/\.(ts|tsx)$/.test(entry)) found.push(full)
-  }
-  return found
-}
 
 const read = (file: string) => readFileSync(file, 'utf8')
 

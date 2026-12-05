@@ -1,7 +1,8 @@
-import { readFileSync, readdirSync, statSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { walk } from './helpers/sourceTree'
 
 /**
  * Промт КАРМАНА #437 — «безопасное обслуживание».
@@ -466,16 +467,6 @@ describe('чистка корзины вычищает протухшее цел
 
 describe('разбор пути и флага живёт в одном месте', () => {
   const SRC = join(__dirname, '..', '..', 'src')
-
-  const walk = (dir: string): string[] => {
-    const found: string[] = []
-    for (const entry of readdirSync(dir)) {
-      const full = join(dir, entry)
-      if (statSync(full).isDirectory()) found.push(...walk(full))
-      else if (/\.(ts|tsx)$/.test(entry)) found.push(full)
-    }
-    return found
-  }
 
   const sourceFiles = walk(SRC).map((file) => ({
     rel: relative(SRC, file).split('\\').join('/'),
