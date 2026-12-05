@@ -13,6 +13,7 @@ import { Breadcrumbs } from '@/components/Breadcrumbs'
 import { AdminOverlay } from '@/components/AdminOverlay'
 import { withRetry } from '@/utilities/withRetry'
 import { generateMeta } from '@/utilities/generateMeta'
+import { readSlugParam } from '@/utilities/slugParam'
 import { JsonLd } from '@/components/seo/JsonLd'
 import { eventJsonLd } from '@/seo/jsonld'
 
@@ -43,17 +44,22 @@ type Args = {
 // описание — summary.
 export async function generateMetadata({ params: paramsPromise }: Args): Promise<Metadata> {
   const { slug = '' } = await paramsPromise
-  const event = await queryEventBySlug({ slug: decodeURIComponent(slug) })
+  // Slug из параметра маршрута — **уже декодирован Next** (`readSlugParam`).
+  // Повторный `decodeURIComponent` здесь был «вторым разбором уже разобранного»:
+  // slug с буквальным `%` ронял страницу в 500, а slug с буквальным `%XX`
+  // искался как другой адрес. См. `utilities/slugParam.ts`.
+  const slugParam = readSlugParam(slug)
+  const event = await queryEventBySlug({ slug: slugParam })
 
   return generateMeta({ doc: event })
 }
 
 export default async function EventPage({ params: paramsPromise }: Args) {
   const { slug = '' } = await paramsPromise
-  const decodedSlug = decodeURIComponent(slug)
-  const url = `/events/${decodedSlug}`
+  const slugParam = readSlugParam(slug)
+  const url = `/events/${slugParam}`
 
-  const event = await queryEventBySlug({ slug: decodedSlug })
+  const event = await queryEventBySlug({ slug: slugParam })
   if (!event) return <PayloadRedirects url={url} />
   const eventEditUrl = `/admin/collections/events/${event.id}`
 
@@ -72,7 +78,7 @@ export default async function EventPage({ params: paramsPromise }: Args) {
             items={[
               { href: '/', label: 'Главная' },
               { href: '/events', label: 'События' },
-              { label: event.title || decodedSlug },
+              { label: event.title || slugParam },
             ]}
           />
         </div>

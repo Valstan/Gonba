@@ -12,6 +12,7 @@ import type { Post } from '@/payload-types'
 
 import { PostHero } from '@/heros/PostHero'
 import { generateMeta } from '@/utilities/generateMeta'
+import { readSlugParam } from '@/utilities/slugParam'
 import { withRetry } from '@/utilities/withRetry'
 import { JsonLd } from '@/components/seo/JsonLd'
 import { articleJsonLd } from '@/seo/jsonld'
@@ -49,10 +50,13 @@ type Args = {
 export default async function Post({ params: paramsPromise }: Args) {
   const { isEnabled: draft } = await draftMode()
   const { slug = '' } = await paramsPromise
-  // Decode to support slugs with special characters
-  const decodedSlug = decodeURIComponent(slug)
-  const url = '/posts/' + decodedSlug
-  const post = await queryPostBySlug({ slug: decodedSlug })
+  // Slug из параметра маршрута — **уже декодирован Next** (`readSlugParam`).
+  // Повторный `decodeURIComponent` здесь был «вторым разбором уже разобранного»:
+  // slug с буквальным `%` ронял страницу в 500, а slug с буквальным `%XX`
+  // искался как другой адрес. См. `utilities/slugParam.ts`.
+  const slugParam = readSlugParam(slug)
+  const url = '/posts/' + slugParam
+  const post = await queryPostBySlug({ slug: slugParam })
 
   if (!post) return <PayloadRedirects url={url} />
 
@@ -74,7 +78,7 @@ export default async function Post({ params: paramsPromise }: Args) {
             items={[
               { href: '/', label: 'Главная' },
               { href: '/posts', label: 'Посты' },
-              { label: post.title || decodedSlug },
+              { label: post.title || slugParam },
             ]}
           />
         </div>
@@ -115,9 +119,10 @@ export default async function Post({ params: paramsPromise }: Args) {
 
 export async function generateMetadata({ params: paramsPromise }: Args): Promise<Metadata> {
   const { slug = '' } = await paramsPromise
-  // Decode to support slugs with special characters
-  const decodedSlug = decodeURIComponent(slug)
-  const post = await queryPostBySlug({ slug: decodedSlug })
+  // Тот же slug, что и на странице: значение из параметра маршрута (Next уже
+  // декодировал его) — см. `utilities/slugParam.ts`.
+  const slugParam = readSlugParam(slug)
+  const post = await queryPostBySlug({ slug: slugParam })
 
   return generateMeta({ doc: post })
 }

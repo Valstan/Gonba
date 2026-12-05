@@ -10,6 +10,7 @@ import { Media } from '@/components/Media'
 import RichText from '@/components/RichText'
 import { ProjectDetailEditor } from '@/components/InlineEdit/ProjectDetailEditor.client'
 import { queryProjectBySlug } from '../queries'
+import { readSlugParam } from '@/utilities/slugParam'
 import { withRetry } from '@/utilities/withRetry'
 import { projectCoverArt, projectEyebrow, projectNarrative } from '@/components/ProjectWorld/theme'
 
@@ -32,8 +33,12 @@ export async function generateMetadata({ params: paramsPromise }: Args) {
 
 export default async function ProjectPage({ params: paramsPromise }: Args) {
   const { slug = '' } = await paramsPromise
-  const decodedSlug = decodeURIComponent(slug)
-  const project = await queryProjectBySlug({ slug: decodedSlug })
+  // Slug из параметра маршрута — **уже декодирован Next** (`readSlugParam`).
+  // Повторный `decodeURIComponent` здесь был «вторым разбором уже разобранного»:
+  // slug с буквальным `%` ронял страницу в 500, а slug с буквальным `%XX`
+  // искался как другой адрес. См. `utilities/slugParam.ts`.
+  const slugParam = readSlugParam(slug)
+  const project = await queryProjectBySlug({ slug: slugParam })
   if (!project) return notFound()
 
   const payload = await getPayload({ config: configPromise })
@@ -139,7 +144,7 @@ export default async function ProjectPage({ params: paramsPromise }: Args) {
           items={[
             { href: '/', label: 'Главная' },
             { href: '/projects', label: 'Проекты' },
-            { label: project.title || decodedSlug },
+            { label: project.title || slugParam },
           ]}
         />
       </div>

@@ -12,6 +12,7 @@ import { AdminOverlay } from '@/components/AdminOverlay'
 import { formatPrice } from '@/utilities/formatPrice'
 import { withRetry } from '@/utilities/withRetry'
 import { generateMeta } from '@/utilities/generateMeta'
+import { readSlugParam } from '@/utilities/slugParam'
 import { JsonLd } from '@/components/seo/JsonLd'
 import { productJsonLd } from '@/seo/jsonld'
 
@@ -40,17 +41,22 @@ type Args = {
 // Карточка товара отдавалась без <title> (рекомендация Вебмастера 22.10).
 export async function generateMetadata({ params: paramsPromise }: Args): Promise<Metadata> {
   const { slug = '' } = await paramsPromise
-  const product = await queryProductBySlug({ slug: decodeURIComponent(slug) })
+  // Slug из параметра маршрута — **уже декодирован Next** (`readSlugParam`).
+  // Повторный `decodeURIComponent` здесь был «вторым разбором уже разобранного»:
+  // slug с буквальным `%` ронял страницу в 500, а slug с буквальным `%XX`
+  // искался как другой адрес. См. `utilities/slugParam.ts`.
+  const slugParam = readSlugParam(slug)
+  const product = await queryProductBySlug({ slug: slugParam })
 
   return generateMeta({ doc: product })
 }
 
 export default async function ProductPage({ params: paramsPromise }: Args) {
   const { slug = '' } = await paramsPromise
-  const decodedSlug = decodeURIComponent(slug)
-  const url = `/shop/${decodedSlug}`
+  const slugParam = readSlugParam(slug)
+  const url = `/shop/${slugParam}`
 
-  const product = await queryProductBySlug({ slug: decodedSlug })
+  const product = await queryProductBySlug({ slug: slugParam })
   if (!product) return <PayloadRedirects url={url} />
   const productEditUrl = `/admin/collections/products/${product.id}`
 
@@ -69,7 +75,7 @@ export default async function ProductPage({ params: paramsPromise }: Args) {
             items={[
               { href: '/', label: 'Главная' },
               { href: '/shop', label: 'Магазин' },
-              { label: product.title || decodedSlug },
+              { label: product.title || slugParam },
             ]}
           />
         </div>

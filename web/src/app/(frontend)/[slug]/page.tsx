@@ -10,6 +10,7 @@ import { homeStatic } from '@/endpoints/seed/home-static'
 import { RenderBlocks } from '@/blocks/RenderBlocks'
 import { RenderHero } from '@/heros/RenderHero'
 import { generateMeta } from '@/utilities/generateMeta'
+import { readSlugParam } from '@/utilities/slugParam'
 import { withRetry } from '@/utilities/withRetry'
 import { HeaderThemeSetter } from '@/providers/HeaderTheme/HeaderThemeSetter'
 import { LivePreviewListener } from '@/components/LivePreviewListener'
@@ -49,13 +50,16 @@ type Args = {
 export default async function Page({ params: paramsPromise }: Args) {
   const { isEnabled: draft } = await draftMode()
   const { slug = 'home' } = await paramsPromise
-  // Decode to support slugs with special characters
-  const decodedSlug = decodeURIComponent(slug)
-  const url = '/' + decodedSlug
+  // Slug из параметра маршрута — **уже декодирован Next** (`readSlugParam`).
+  // Повторный `decodeURIComponent` здесь был «вторым разбором уже разобранного»:
+  // slug с буквальным `%` ронял страницу в 500, а slug с буквальным `%XX`
+  // искался как другой адрес. См. `utilities/slugParam.ts`.
+  const slugParam = readSlugParam(slug)
+  const url = '/' + slugParam
   let page: RequiredDataFromCollectionSlug<'pages'> | null
 
   page = await queryPageBySlug({
-    slug: decodedSlug,
+    slug: slugParam,
   })
 
   // Remove this code once your website is seeded
@@ -76,7 +80,7 @@ export default async function Page({ params: paramsPromise }: Args) {
           <Breadcrumbs
             items={[
               { href: '/', label: 'Главная' },
-              { label: page.title || decodedSlug },
+              { label: page.title || slugParam },
             ]}
           />
         </div>
@@ -96,10 +100,11 @@ export default async function Page({ params: paramsPromise }: Args) {
 
 export async function generateMetadata({ params: paramsPromise }: Args): Promise<Metadata> {
   const { slug = 'home' } = await paramsPromise
-  // Decode to support slugs with special characters
-  const decodedSlug = decodeURIComponent(slug)
+  // Тот же slug, что и на странице: значение из параметра маршрута (Next уже
+  // декодировал его) — см. `utilities/slugParam.ts`.
+  const slugParam = readSlugParam(slug)
   const page = await queryPageBySlug({
-    slug: decodedSlug,
+    slug: slugParam,
   })
 
   return generateMeta({ doc: page })
