@@ -5,6 +5,7 @@ import React from 'react'
 
 import type { ProjectRecord } from './shared'
 import { projectCoverImage, projectMediaUrl } from '@/components/ProjectWorld/projectImage'
+import { projectLabel } from '@/utilities/projectLabel'
 
 /**
  * Карточка-плашка проекта.
@@ -16,9 +17,10 @@ import { projectCoverImage, projectMediaUrl } from '@/components/ProjectWorld/pr
  * Принимает любой Partial<ProjectRecord> + slug+title — этого достаточно
  * чтобы плашка отрисовалась (отсутствующие поля красиво деградируют:
  * нет картинки → буква, нет accentColor → fallback-палитра по hash slug'а).
+ *
+ * Правило подписи (`shortLabel` или `title`) — **общее** (`utilities/projectLabel`),
+ * здесь только карточка.
  */
-
-export const DEFAULT_SHORT_LABEL = 'Проект'
 
 const FALLBACK_PALETTE = [
   '#2d7a4f',
@@ -56,10 +58,6 @@ export function pickImage(
   p: Pick<ProjectRecord, 'logo' | 'heroImage' | 'gallery' | 'slug'>,
 ): string | null {
   return projectCoverImage(p)
-}
-
-export function projectLabel(p: Pick<ProjectRecord, 'shortLabel' | 'title'>): string {
-  return p.shortLabel && p.shortLabel !== DEFAULT_SHORT_LABEL ? p.shortLabel : p.title
 }
 
 export function projectHref(p: Pick<ProjectRecord, 'homeLink' | 'slug'>): string {

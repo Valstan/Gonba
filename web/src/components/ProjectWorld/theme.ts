@@ -2,6 +2,7 @@ import type { CSSProperties } from 'react'
 
 import type { ProjectRecord } from '@/app/(frontend)/projects/shared'
 import { hashString } from '@/components/Decor/shapes'
+import { mediaProxyUrl } from '@/utilities/mediaPath'
 
 export type ProjectWorldKey = 'hospitality' | 'craft' | 'nature' | 'market'
 export type ProjectSignature = 'round' | 'cut' | 'woven' | 'folio'
@@ -54,7 +55,10 @@ const WORLDS: Record<ProjectWorldKey, Omit<ProjectWorldTheme, 'key' | 'signature
 
 const PROJECT_ART: Record<string, string> = {
   'konnyy-klub-gmalyzh': '/art/editorial/horse-club-hero.webp',
-  'sadovaya-feya-gulfiya-kharisovna': '/api/media/file/363',
+  // Канонический путь раздачи медиа — **общим правилом** (`mediaProxyUrl`),
+  // как и соседняя запись в `projectImage.ts`. Раньше строка была написана
+  // руками, и правило раздачи жило в двух местах сразу.
+  'sadovaya-feya-gulfiya-kharisovna': mediaProxyUrl(363),
 }
 
 const PROJECT_COPY: Record<string, { eyebrow: string; summary: string }> = {

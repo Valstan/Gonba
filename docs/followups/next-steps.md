@@ -242,9 +242,26 @@
     `DEFAULT_NAV_ITEMS` (`web/src/Header/nav-data.ts`), `ORDER_STEP`
     (`web/src/app/(frontend)/projects/orderPersistence.ts`), `MOTIFS` и
     `ACCENT_PALETTE` (`web/src/components/Decor/shapes.tsx`), `resolveAccent`,
-    `imageSrc`, `pickImage`, `DEFAULT_SHORT_LABEL`
+    `imageSrc`, `pickImage`
     (`web/src/app/(frontend)/projects/PlateCard.tsx`), `appearanceOptions`
     (`web/src/fields/link.ts`). **Что сделать:** решение владельца — сносить ли эти
     экспорты (и в каком объёме), либо оставить как есть и принять список как
     «известный шум» (например, включить `knip` в CI как отчёт, не как гейт).
-    _(aging: added 2026-12-05 · snoozed 0 · touch 2026-12-05 · fresh)_
+    _(aging: added 2026-12-05 · snoozed 0 · touch 2026-12-06 — `DEFAULT_SHORT_LABEL`
+    убран из `PlateCard.tsx` в промте КАРМАНА #1387 (слился в общее правило
+    `utilities/projectLabel.ts`), остальной список без изменений · fresh)_
+
+36. **Подпись проекта на странице контактов — другое правило, и это решение
+    владельца** (промт КАРМАНА #1387, 06.12). Правило «подпись проекта =
+    `shortLabel`, а если он дефолтный (`'Проект'`) — то `title`» теперь живёт в
+    одном месте (`web/src/utilities/projectLabel.ts`), и на него переведены пять
+    мест: плашка, карточки групп, переключатель проектов, карусель главной и
+    лента проекта. **Шестое место осталось прежним:**
+    `app/(frontend)/projects/[slug]/contacts/page.tsx` показывает `shortLabel`
+    **как есть**, без запасного `title` — то есть у проекта без собственной
+    короткой подписи на странице контактов виден дефолт-«Проект». Правка не
+    внесена: она **изменила бы видимый текст** на публичной странице, а это
+    решение владельца, а не «безопасное обслуживание». Варианты: (а) оставить
+    как есть; (б) перевести на общее правило — тогда вместо «Проект» будет
+    полное название проекта; (в) спрятать блок целиком, когда подпись дефолтная.
+    _(aging: added 2026-12-06 · snoozed 0 · touch 2026-12-06 · fresh)_

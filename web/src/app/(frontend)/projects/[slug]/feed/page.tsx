@@ -7,6 +7,7 @@ import { Breadcrumbs } from '@/components/Breadcrumbs'
 import { FeedFilters } from '@/components/Feed/FeedFilters'
 import { FeedItem } from '@/components/Feed/FeedItem'
 import { FEED_FILTERS, type FeedEntry, type FeedTypeFilter } from '@/components/Feed/types'
+import { projectLabel } from '@/utilities/projectLabel'
 import { queryProjectBySlug } from '../../queries'
 
 export const dynamic = 'force-dynamic'
@@ -101,7 +102,7 @@ export default async function ProjectFeedPage({ params: paramsPromise, searchPar
   const past = [...postEntries, ...eventEntries.filter((e) => !e.isUpcoming)].sort((a, b) => b.sortKey - a.sortKey)
 
   const entries = [...upcomingEvents, ...past]
-  const projectName = project.shortLabel && project.shortLabel !== 'Проект' ? project.shortLabel : project.title
+  const projectName = projectLabel(project)
 
   return (
     <main className="project-feed pb-20 pt-16 md:pt-20">
