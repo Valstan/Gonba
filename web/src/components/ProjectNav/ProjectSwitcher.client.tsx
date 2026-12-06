@@ -8,14 +8,12 @@ import { useEffect, useRef, useState } from 'react'
 import type { ProjectRecord } from '@/app/(frontend)/projects/shared'
 import { resolveProjectWorld } from '@/components/ProjectWorld/theme'
 import { projectCoverImage } from '@/components/ProjectWorld/projectImage'
+import { projectLabel } from '@/utilities/projectLabel'
 
 type Props = {
   current: ProjectRecord
   projects: ProjectRecord[]
 }
-
-const projectLabel = (project: ProjectRecord) =>
-  project.shortLabel && project.shortLabel !== 'Проект' ? project.shortLabel : project.title
 
 export function ProjectSwitcher({ current, projects }: Props) {
   const pathname = usePathname()

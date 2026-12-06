@@ -21,7 +21,7 @@ import {
 import { CSS } from '@dnd-kit/utilities'
 
 import type { ProjectRecord } from './projects/shared'
-import { CardSize, Plate, projectHref, projectLabel } from './projects/PlateCard'
+import { CardSize, Plate, projectHref } from './projects/PlateCard'
 import {
   buildOrderUpdates,
   orderPatchError,
@@ -30,6 +30,7 @@ import {
 } from './projects/orderPersistence'
 import { EditProjectDialog } from './EditProjectDialog'
 import { fetchMe, isAdminUser } from '@/utilities/me'
+import { projectLabel } from '@/utilities/projectLabel'
 
 type Props = {
   initialProjects: ProjectRecord[]

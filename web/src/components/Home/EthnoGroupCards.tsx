@@ -2,6 +2,7 @@ import Link from 'next/link'
 import React from 'react'
 
 import type { ProjectRecord } from '@/app/(frontend)/projects/shared'
+import { projectLabel } from '@/utilities/projectLabel'
 
 type GroupKey = 'stay' | 'do' | 'see' | 'shop'
 
@@ -50,9 +51,6 @@ export const EthnoGroupCards: React.FC<EthnoGroupCardsProps> = ({ projects }) =>
         shop: 'травы, иван-чай, мёд',
       }[key]
     }
-    const DEFAULT_SHORT_LABEL = 'Проект'
-    const projectLabel = (p: ProjectRecord): string =>
-      p.shortLabel && p.shortLabel !== DEFAULT_SHORT_LABEL ? p.shortLabel : p.title
     const titles = list
       .map(projectLabel)
       .filter((t): t is string => Boolean(t))

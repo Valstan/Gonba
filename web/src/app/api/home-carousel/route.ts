@@ -2,6 +2,7 @@ import configPromise from '@payload-config'
 import { getPayload } from 'payload'
 
 import { toFrontendMediaPath } from '@/utilities/mediaPath'
+import { projectLabel } from '@/utilities/projectLabel'
 
 const CENTER_SLUG = 'gonba'
 const MAX_ORBIT_ITEMS = 12
@@ -74,19 +75,16 @@ export async function GET() {
   const centerKey = normalizeLinkKey(centerLink)
   const legacyCenterImage = toImage(legacyCarousel?.center?.image)
 
-  const label = (d: { shortLabel?: string | null; title: string }) =>
-    d.shortLabel && d.shortLabel !== 'Проект' ? d.shortLabel : d.title
-
   const center: CarouselApiEntry | null = centerDoc
     ? {
-        title: label(centerDoc),
+        title: projectLabel(centerDoc),
         link: centerLink,
         image: toImage(centerDoc.logo) || toImage(centerDoc.heroImage) || legacyCenterImage || legacyImageByLink.get(centerKey) || null,
       }
     : null
 
   const items: CarouselApiEntry[] = orbitDocs.map((d) => ({
-    title: label(d),
+    title: projectLabel(d),
     link: `/projects/${d.slug}`,
     image: toImage(d.logo) || toImage(d.heroImage) || legacyImageByLink.get(normalizeLinkKey(`/projects/${d.slug}`)) || null,
   }))

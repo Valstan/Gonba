@@ -1,6 +1,6 @@
 import type { ProjectRecord } from '@/app/(frontend)/projects/shared'
 
-import { toFrontendMediaPath } from '@/utilities/mediaPath'
+import { mediaProxyUrl, toFrontendMediaPath } from '@/utilities/mediaPath'
 
 const CURATED_PROJECT_IMAGES: Record<string, string> = {
   gonba: '/projects/gonba-cover.webp',
@@ -9,7 +9,12 @@ const CURATED_PROJECT_IMAGES: Record<string, string> = {
   'village-and-temple': '/projects/village-temple-cover.jpg',
   'village-events': '/projects/village-events-cover.webp',
   'craft-workshops-gonba': '/projects/craft-workshops-cover.webp',
-  'vyatskaya-lepota': '/api/media/file/699',
+  // Канонический путь раздачи медиа — **общим правилом** (`mediaProxyUrl`).
+  // Раньше строка `/api/media/file/699` была написана здесь руками, хотя
+  // правило уже живёт в `utilities/mediaPath.ts` — то есть одна из копий
+  // пути раздачи осталась мимо правки, и смена пути раздачи уехала бы мимо
+  // этой карты.
+  'vyatskaya-lepota': mediaProxyUrl(699),
 }
 
 export function projectMediaUrl(media: unknown): string | null {

@@ -9,6 +9,7 @@ import { readNonNegativeIntEnv } from '@/utilities/env'
 
 import { parseVkCommunityIdentifier } from './vk-auto-sync-resolve'
 import { classifyVkPost } from './vk-classifier'
+import { buildGalleryWithPhotos, type ProjectGalleryRow } from './vk-gallery'
 import { gatewayCall, isGatewayConfigured } from './vk-gateway'
 import {
   vkPostSlug,
@@ -518,7 +519,13 @@ export function buildVkPostContent(text: string, photoMediaIds: number[], source
   } as Post['content']
 }
 
-/** Добавляет media в галерею проекта без дублей (по id). */
+/**
+ * Добавляет media в галерею проекта без дублей (по id).
+ *
+ * **Сборка галереи — чистое правило** (`server/integrations/vk-gallery.ts`):
+ * существующие строки переносятся **целиком**, вместе с подписью фото
+ * (`caption`) — см. там разбор, что было сломано (промт КАРМАНА #1387).
+ */
 export async function addPhotosToProjectGallery(
   payload: Payload,
   projectId: number | string,
@@ -526,16 +533,11 @@ export async function addPhotosToProjectGallery(
 ): Promise<void> {
   if (mediaIds.length === 0) return
   const project = await payload.findByID({ collection: 'projects', id: projectId, depth: 0, overrideAccess: true })
-  const current = Array.isArray((project as { gallery?: Array<{ image?: number | string }> }).gallery)
-    ? (project as { gallery: Array<{ image?: number | string }> }).gallery
+  const current = Array.isArray((project as { gallery?: ProjectGalleryRow[] }).gallery)
+    ? (project as { gallery: ProjectGalleryRow[] }).gallery
     : []
-  const existingIds = new Set(current.map((g) => Number(typeof g.image === 'object' ? (g.image as { id?: number }).id : g.image)))
-  const toAdd = mediaIds.filter((id) => !existingIds.has(id))
-  if (toAdd.length === 0) return
-  const gallery = [
-    ...current.map((g) => ({ image: typeof g.image === 'object' ? (g.image as { id?: number }).id : g.image })),
-    ...toAdd.map((id) => ({ image: id })),
-  ]
+  const { gallery, added } = buildGalleryWithPhotos(current, mediaIds)
+  if (added.length === 0) return
   await payload.update({
     collection: 'projects',
     id: projectId,
