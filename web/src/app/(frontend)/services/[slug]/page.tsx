@@ -1,35 +1,25 @@
 import type { Metadata } from 'next'
 
-import configPromise from '@payload-config'
-import { getPayload } from 'payload'
-import React, { cache } from 'react'
+import React from 'react'
 
 import { PayloadRedirects } from '@/components/PayloadRedirects'
 import { Media } from '@/components/Media'
 import RichText from '@/components/RichText'
+import type { Service } from '@/payload-types'
 import { Breadcrumbs } from '@/components/Breadcrumbs'
 import { AdminOverlay } from '@/components/AdminOverlay'
 import { formatPrice } from '@/utilities/formatPrice'
-import { withRetry } from '@/utilities/withRetry'
+import { collectionStaticParams, makeDocBySlugQuery } from '@/app/(frontend)/queries/collectionDoc'
 import { generateMeta } from '@/utilities/generateMeta'
 import { readSlugParam } from '@/utilities/slugParam'
 import { JsonLd } from '@/components/seo/JsonLd'
 import { serviceJsonLd } from '@/seo/jsonld'
 
 export async function generateStaticParams() {
-  const payload = await getPayload({ config: configPromise })
-  const services = await payload.find({
-    collection: 'services',
-    draft: false,
-    limit: 1000,
-    overrideAccess: false,
-    pagination: false,
-    select: {
-      slug: true,
-    },
-  })
-
-  return services.docs.map(({ slug }) => ({ slug }))
+  // Правило «собрать статические пути коллекции» живёт в одном месте
+  // (`app/(frontend)/queries/collectionDoc.ts`). Здесь — только политика:
+  // коллекция `services`.
+  return collectionStaticParams({ collection: 'services' })
 }
 
 type Args = {
@@ -105,25 +95,15 @@ export default async function ServicePage({ params: paramsPromise }: Args) {
   )
 }
 
-const queryServiceBySlug = cache(async ({ slug }: { slug: string }) => {
-  const payload = await getPayload({ config: configPromise })
-
-  // pool #040: ретрай против транзиентного сбоя БД. Бросает после ретраев →
-  // ISR не кэширует ложный 404; null (0 docs) = реально нет → штатный 404.
-  const result = await withRetry(() =>
-    payload.find({
-      collection: 'services',
-      draft: false,
-      limit: 1,
-      overrideAccess: false,
-      pagination: false,
-      where: {
-        slug: {
-          equals: slug,
-        },
-      },
-    }),
-  )
-
-  return result.docs?.[0] || null
+// Политика вызова: коллекция `services` и **только опубликованное**
+// (`drafts: false`).
+//
+// ⚠️ Расхождение копий, сохранённое как есть: прежняя копия **не читала**
+// `draftMode()` вовсе, поэтому черновик услуги в режиме предпросмотра был
+// недостижим — хотя черновики у коллекции есть (`versions.drafts: true`).
+// Выравнивать это молча нельзя: это смена видимого поведения. Решение — за
+// владельцем (`docs/followups/next-steps.md`).
+const queryServiceBySlug = makeDocBySlugQuery<Service>({
+  collection: 'services',
+  drafts: false,
 })

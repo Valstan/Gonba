@@ -2,7 +2,11 @@ import { join } from 'node:path'
 
 import { SRC, codeOf, relative, srcFiles } from './sourceTree'
 
-export { SRC, codeOf, read, relative, srcFiles, stripComments, walk } from './sourceTree'
+// Раньше здесь стоял ре-экспорт `export { SRC, codeOf, read, relative, srcFiles,
+// stripComments, walk } from './sourceTree'` — **мёртвый**: ни один тест не
+// импортировал эти имена отсюда (все берут их из `./sourceTree` напрямую), то
+// есть модуль просто отдавал вторую точку входа в то же самое. Удалён как
+// дублирующий экспорт — сам обход дерева живёт в `sourceTree.ts`.
 
 /**
  * Область «серверного кода» для гартов-обходов — **одно место на проект**.
