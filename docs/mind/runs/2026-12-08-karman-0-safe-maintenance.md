@@ -237,6 +237,17 @@ slug» — это `where` с равенством по slug **вместе** с 
 CDN `/admin` **200**, CDN `/projects` **308 → `/#projects`**, маркер `id="projects"`
 на `/` — **1 вхождение** (витрина не stale).
 
+**Смежная находка (не дефект правки).** Деплой док-коммита `855966a` (PR #424)
+прогон `48268666148` **красный** — на шаге «Pull latest main on prod»: в
+`.github/workflows/deploy-prod.yml` `EXPECTED_SHA="${{ github.event.workflow_run.head_sha
+|| github.sha }}"` (то есть SHA **CI-прогона-тригггера**), а бокс делает `git pull
+--ff-only origin main` и сверяет `git rev-parse HEAD` с `EXPECTED_SHA`. При
+`concurrency: {group: deploy-prod, cancel-in-progress: false}` деплои встают в
+очередь, а не отменяются: пока первый ждал, `main` ушёл вперёд (подряд легли
+PR #423 и #424) → сверка разошлась. Повторный прогон `48269018909` — **success**.
+Решение (как сверять прод) — за владельцем, п. 42 в
+`docs/followups/next-steps.md`; прод-контур не трогали.
+
 ## 10. Что ушло в опыт / Что изменилось в линзе/реестре
 
 **В опыт (уроки):**
