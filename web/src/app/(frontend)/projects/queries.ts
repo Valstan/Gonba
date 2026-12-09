@@ -1,8 +1,7 @@
 import configPromise from '@payload-config'
-import { draftMode } from 'next/headers'
-import { cache } from 'react'
 import { getPayload } from 'payload'
 import type { ProjectsSelect } from '@/payload-types'
+import { makeDocBySlugQuery } from '@/app/(frontend)/queries/collectionDoc'
 import { withRetry } from '@/utilities/withRetry'
 
 export type { ProjectSectionKey, ProjectRecord } from './shared'
@@ -43,32 +42,16 @@ const getSelect = (): ProjectsSelect => ({
   } as unknown as Partial<ProjectsSelect>),
 })
 
-export const queryProjectBySlug = cache(async ({ slug }: { slug: string }) => {
-  const { isEnabled: draft } = await draftMode()
-  const payload = await getPayload({ config: configPromise })
-
-  // pool #040: ретрай против транзиентного сбоя БД. Бросает после ретраев →
-  // ISR/layout не кэширует ложный 404 на проекте; null (0 docs) = реально нет.
-  // Высокий рычаг: этот хелпер оборачивает layout всех вкладок проекта + главную.
-  const result = await withRetry(() =>
-    payload.find({
-      collection: 'projects',
-      draft,
-      limit: 1,
-      overrideAccess: draft,
-      pagination: false,
-      where: {
-        slug: {
-          equals: slug,
-        },
-      },
-      depth: 1,
-      select: getSelect(),
-    }),
-  )
-
-  const doc = result.docs?.[0]
-  return (doc as ProjectRecord | undefined) || null
+// Политика вызова: коллекция `projects`, режим предпросмотра Next
+// (`draftMode()`), глубина `1` и явная выборка полей. Механизм запроса — в
+// общем модуле.
+//
+// Высокий рычаг: этот хелпер оборачивает layout всех вкладок проекта + главную.
+export const queryProjectBySlug = makeDocBySlugQuery<ProjectRecord>({
+  collection: 'projects',
+  drafts: true,
+  depth: 1,
+  select: getSelect(),
 })
 
 export const queryProjects = async (opts?: { includeInactive?: boolean }) => {

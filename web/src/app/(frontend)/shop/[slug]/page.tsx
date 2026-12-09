@@ -1,35 +1,25 @@
 import type { Metadata } from 'next'
 
-import configPromise from '@payload-config'
-import { getPayload } from 'payload'
-import React, { cache } from 'react'
+import React from 'react'
 
 import { PayloadRedirects } from '@/components/PayloadRedirects'
 import { Media } from '@/components/Media'
 import RichText from '@/components/RichText'
+import type { Product } from '@/payload-types'
 import { Breadcrumbs } from '@/components/Breadcrumbs'
 import { AdminOverlay } from '@/components/AdminOverlay'
 import { formatPrice } from '@/utilities/formatPrice'
-import { withRetry } from '@/utilities/withRetry'
+import { collectionStaticParams, makeDocBySlugQuery } from '@/app/(frontend)/queries/collectionDoc'
 import { generateMeta } from '@/utilities/generateMeta'
 import { readSlugParam } from '@/utilities/slugParam'
 import { JsonLd } from '@/components/seo/JsonLd'
 import { productJsonLd } from '@/seo/jsonld'
 
 export async function generateStaticParams() {
-  const payload = await getPayload({ config: configPromise })
-  const products = await payload.find({
-    collection: 'products',
-    draft: false,
-    limit: 1000,
-    overrideAccess: false,
-    pagination: false,
-    select: {
-      slug: true,
-    },
-  })
-
-  return products.docs.map(({ slug }) => ({ slug }))
+  // Правило «собрать статические пути коллекции» живёт в одном месте
+  // (`app/(frontend)/queries/collectionDoc.ts`). Здесь — только политика:
+  // коллекция `products`.
+  return collectionStaticParams({ collection: 'products' })
 }
 
 type Args = {
@@ -115,25 +105,10 @@ export default async function ProductPage({ params: paramsPromise }: Args) {
   )
 }
 
-const queryProductBySlug = cache(async ({ slug }: { slug: string }) => {
-  const payload = await getPayload({ config: configPromise })
-
-  // pool #040: ретрай против транзиентного сбоя БД. Бросает после ретраев →
-  // ISR не кэширует ложный 404; null (0 docs) = реально нет → штатный 404.
-  const result = await withRetry(() =>
-    payload.find({
-      collection: 'products',
-      draft: false,
-      limit: 1,
-      overrideAccess: false,
-      pagination: false,
-      where: {
-        slug: {
-          equals: slug,
-        },
-      },
-    }),
-  )
-
-  return result.docs?.[0] || null
+// Политика вызова: коллекция `products` и **только опубликованное**
+// (`drafts: false`). Здесь это совпадает с возможностями коллекции:
+// черновиков у `products` нет вовсе.
+const queryProductBySlug = makeDocBySlugQuery<Product>({
+  collection: 'products',
+  drafts: false,
 })

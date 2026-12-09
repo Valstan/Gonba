@@ -2,18 +2,16 @@ import type { Metadata } from 'next'
 
 import { RelatedPosts } from '@/blocks/RelatedPosts/Component'
 import { PayloadRedirects } from '@/components/PayloadRedirects'
-import configPromise from '@payload-config'
-import { getPayload } from 'payload'
 import { draftMode } from 'next/headers'
-import React, { cache } from 'react'
+import React from 'react'
 import RichText from '@/components/RichText'
 
 import type { Post } from '@/payload-types'
 
+import { collectionStaticParams, makeDocBySlugQuery } from '@/app/(frontend)/queries/collectionDoc'
 import { PostHero } from '@/heros/PostHero'
 import { generateMeta } from '@/utilities/generateMeta'
 import { readSlugParam } from '@/utilities/slugParam'
-import { withRetry } from '@/utilities/withRetry'
 import { JsonLd } from '@/components/seo/JsonLd'
 import { articleJsonLd } from '@/seo/jsonld'
 import { HeaderThemeSetter } from '@/providers/HeaderTheme/HeaderThemeSetter'
@@ -22,23 +20,10 @@ import { Breadcrumbs } from '@/components/Breadcrumbs'
 import { PostEditor } from '@/components/InlineEdit/PostEditor.client'
 
 export async function generateStaticParams() {
-  const payload = await getPayload({ config: configPromise })
-  const posts = await payload.find({
-    collection: 'posts',
-    draft: false,
-    limit: 1000,
-    overrideAccess: false,
-    pagination: false,
-    select: {
-      slug: true,
-    },
-  })
-
-  const params = posts.docs.map(({ slug }) => {
-    return { slug }
-  })
-
-  return params
+  // Правило «собрать статические пути коллекции» живёт в одном месте
+  // (`app/(frontend)/queries/collectionDoc.ts`). Здесь — только политика:
+  // коллекция `posts`.
+  return collectionStaticParams({ collection: 'posts' })
 }
 
 type Args = {
@@ -127,27 +112,9 @@ export async function generateMetadata({ params: paramsPromise }: Args): Promise
   return generateMeta({ doc: post })
 }
 
-const queryPostBySlug = cache(async ({ slug }: { slug: string }) => {
-  const { isEnabled: draft } = await draftMode()
-
-  const payload = await getPayload({ config: configPromise })
-
-  // pool #040: ретрай против транзиентного сбоя БД. Бросает после ретраев →
-  // ISR не кэширует ложный 404; null (0 docs) = реально нет → штатный 404.
-  const result = await withRetry(() =>
-    payload.find({
-      collection: 'posts',
-      draft,
-      limit: 1,
-      overrideAccess: draft,
-      pagination: false,
-      where: {
-        slug: {
-          equals: slug,
-        },
-      },
-    }),
-  )
-
-  return result.docs?.[0] || null
+// Политика вызова: коллекция `posts` и режим предпросмотра Next
+// (`draftMode()`). Механизм запроса — в общем модуле.
+const queryPostBySlug = makeDocBySlugQuery<Post>({
+  collection: 'posts',
+  drafts: true,
 })

@@ -33,4 +33,7 @@ export const HeaderThemeSetter: React.FC<{ theme: Theme }> = ({ theme }) => {
   return <React.Fragment />
 }
 
-export default HeaderThemeSetter
+// Раньше здесь стоял ещё и `export default HeaderThemeSetter` — **мёртвый
+// дубль** именованного экспорта выше: все пять мест, которые ставят тему
+// шапке, берут **именованную** форму (`import { HeaderThemeSetter }`), а
+// дефолтный импорт не используется нигде. Удалён как дублирующий экспорт.

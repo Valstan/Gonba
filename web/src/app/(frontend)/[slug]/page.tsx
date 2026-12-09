@@ -1,44 +1,26 @@
 import type { Metadata } from 'next'
 
 import { PayloadRedirects } from '@/components/PayloadRedirects'
-import configPromise from '@payload-config'
-import { getPayload, type RequiredDataFromCollectionSlug } from 'payload'
+import type { RequiredDataFromCollectionSlug } from 'payload'
 import { draftMode } from 'next/headers'
-import React, { cache } from 'react'
+import React from 'react'
 import { homeStatic } from '@/endpoints/seed/home-static'
 
+import { collectionStaticParams, makeDocBySlugQuery } from '@/app/(frontend)/queries/collectionDoc'
 import { RenderBlocks } from '@/blocks/RenderBlocks'
 import { RenderHero } from '@/heros/RenderHero'
 import { generateMeta } from '@/utilities/generateMeta'
 import { readSlugParam } from '@/utilities/slugParam'
-import { withRetry } from '@/utilities/withRetry'
 import { HeaderThemeSetter } from '@/providers/HeaderTheme/HeaderThemeSetter'
 import { LivePreviewListener } from '@/components/LivePreviewListener'
 import { Breadcrumbs } from '@/components/Breadcrumbs'
 import { PageEditor } from '@/components/InlineEdit/PageEditor.client'
 
 export async function generateStaticParams() {
-  const payload = await getPayload({ config: configPromise })
-  const pages = await payload.find({
-    collection: 'pages',
-    draft: false,
-    limit: 1000,
-    overrideAccess: false,
-    pagination: false,
-    select: {
-      slug: true,
-    },
-  })
-
-  const params = pages.docs
-    ?.filter((doc) => {
-      return doc.slug !== 'home'
-    })
-    .map(({ slug }) => {
-      return { slug }
-    })
-
-  return params
+  // Правило «собрать статические пути коллекции» живёт в одном месте
+  // (`app/(frontend)/queries/collectionDoc.ts`). Здесь — только политика:
+  // коллекция `pages` и слаг `home`, который в статические пути не попадает.
+  return collectionStaticParams({ collection: 'pages', exclude: ['home'] })
 }
 
 type Args = {
@@ -110,27 +92,9 @@ export async function generateMetadata({ params: paramsPromise }: Args): Promise
   return generateMeta({ doc: page })
 }
 
-const queryPageBySlug = cache(async ({ slug }: { slug: string }) => {
-  const { isEnabled: draft } = await draftMode()
-
-  const payload = await getPayload({ config: configPromise })
-
-  // pool #040: ретрай против транзиентного сбоя БД. Бросает после ретраев →
-  // ISR не кэширует ложный 404; null (0 docs) = реально нет → штатный 404.
-  const result = await withRetry(() =>
-    payload.find({
-      collection: 'pages',
-      draft,
-      limit: 1,
-      pagination: false,
-      overrideAccess: draft,
-      where: {
-        slug: {
-          equals: slug,
-        },
-      },
-    }),
-  )
-
-  return result.docs?.[0] || null
+// Политика вызова: коллекция `pages` и режим предпросмотра Next
+// (`draftMode()`). Механизм запроса — в общем модуле.
+const queryPageBySlug = makeDocBySlugQuery<RequiredDataFromCollectionSlug<'pages'>>({
+  collection: 'pages',
+  drafts: true,
 })

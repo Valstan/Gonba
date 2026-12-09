@@ -1,9 +1,6 @@
 import type { Metadata } from 'next'
 
-import configPromise from '@payload-config'
-import { getPayload } from 'payload'
-import { draftMode } from 'next/headers'
-import React, { cache } from 'react'
+import React from 'react'
 
 import { PayloadRedirects } from '@/components/PayloadRedirects'
 import { Media } from '@/components/Media'
@@ -11,26 +8,17 @@ import RichText from '@/components/RichText'
 import type { Event } from '@/payload-types'
 import { Breadcrumbs } from '@/components/Breadcrumbs'
 import { AdminOverlay } from '@/components/AdminOverlay'
-import { withRetry } from '@/utilities/withRetry'
+import { collectionStaticParams, makeDocBySlugQuery } from '@/app/(frontend)/queries/collectionDoc'
 import { generateMeta } from '@/utilities/generateMeta'
 import { readSlugParam } from '@/utilities/slugParam'
 import { JsonLd } from '@/components/seo/JsonLd'
 import { eventJsonLd } from '@/seo/jsonld'
 
 export async function generateStaticParams() {
-  const payload = await getPayload({ config: configPromise })
-  const events = await payload.find({
-    collection: 'events',
-    draft: false,
-    limit: 1000,
-    overrideAccess: false,
-    pagination: false,
-    select: {
-      slug: true,
-    },
-  })
-
-  return events.docs.map(({ slug }) => ({ slug }))
+  // Правило «собрать статические пути коллекции» живёт в одном месте
+  // (`app/(frontend)/queries/collectionDoc.ts`). Здесь — только политика:
+  // коллекция `events`.
+  return collectionStaticParams({ collection: 'events' })
 }
 
 type Args = {
@@ -117,26 +105,9 @@ export default async function EventPage({ params: paramsPromise }: Args) {
   )
 }
 
-const queryEventBySlug = cache(async ({ slug }: { slug: string }) => {
-  const { isEnabled: draft } = await draftMode()
-  const payload = await getPayload({ config: configPromise })
-
-  // pool #040: ретрай против транзиентного сбоя БД. Бросает после ретраев →
-  // ISR не кэширует ложный 404; null (0 docs) = реально нет → штатный 404.
-  const result = await withRetry(() =>
-    payload.find({
-      collection: 'events',
-      draft,
-      limit: 1,
-      overrideAccess: draft,
-      pagination: false,
-      where: {
-        slug: {
-          equals: slug,
-        },
-      },
-    }),
-  )
-
-  return result.docs?.[0] || null
+// Политика вызова: коллекция `events` и режим предпросмотра Next
+// (`draftMode()`). Механизм запроса — в общем модуле.
+const queryEventBySlug = makeDocBySlugQuery<Event>({
+  collection: 'events',
+  drafts: true,
 })
