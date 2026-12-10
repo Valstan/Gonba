@@ -2,9 +2,9 @@
 
 **Status:** IDLE
 **Updated:** 2026-12-10
-**Branch:** `main` (ветка сессии — `docs/session-1210-karman0-date-facts`, PR открывается
-по ней; предыдущие `refactor/safe-maintenance-0-date-format` и
-`docs/session-0920-karman-0-final-facts` — слиты и снесены)
+**Branch:** `main` (сессионные ветки слиты и снесены: `docs/session-1210-karman0-date-facts` —
+PR #433, `refactor/safe-maintenance-0-date-format` — PR #432; локальных веток вне `main` не
+осталось)
 **Last released version:** промт КАРМАНА **#0 «Безопасное обслуживание»** — контур
 «печать даты на сайте»: правило «как на сайте печатается дата» было написано
 **одиннадцать раз** (герой поста, лента проекта, карточка события, чат, «Менеджер
