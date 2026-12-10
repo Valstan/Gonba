@@ -5,6 +5,7 @@ import { useSearchParams } from 'next/navigation'
 import React, { useCallback, useMemo, useRef, useState } from 'react'
 
 import { getParentPath } from '@/utilities/diskPaths'
+import { formatShortDateTime, isValidDate, toDate } from '@/utilities/formatDate'
 import {
   mergeUsageStates,
   selectPathsToCheck,
@@ -116,9 +117,9 @@ const formatSize = (size?: number) => {
 
 const formatDate = (value?: string) => {
   if (!value) return '—'
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return '—'
-  return date.toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' })
+  const date = toDate(value)
+  if (!isValidDate(date)) return '—'
+  return formatShortDateTime(date)
 }
 
 const getCategory = (item: DiskItem) => {

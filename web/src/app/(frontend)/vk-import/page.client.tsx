@@ -3,6 +3,7 @@
 import React, { useCallback, useState } from 'react'
 
 import { Media } from '@/components/Media'
+import { formatDateTime, toDate } from '@/utilities/formatDate'
 
 type QueueHeroImage = {
   id?: number
@@ -121,7 +122,7 @@ export const VkImportQueueClient: React.FC<Props> = (props) => {
               <div className="flex items-start justify-between gap-4">
                 <h2 className="text-xl font-semibold">Публикуемый пост: {item.title}</h2>
                 <span className="whitespace-nowrap text-xs text-muted-foreground">
-                  {item.queuedAt ? new Date(item.queuedAt).toLocaleString('ru-RU') : 'Без даты'}
+                  {item.queuedAt ? formatDateTime(toDate(item.queuedAt)) : 'Без даты'}
                 </span>
               </div>
 
