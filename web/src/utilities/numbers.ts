@@ -28,6 +28,34 @@
  * нет» — это `null`, а не дефолт). Оба построены на одном разборе строки, и
  * оба **никогда** не возвращают `NaN` или `Infinity`.
  *
+ * **Что было дальше (промт КАРМАНА #0, полоса 1 «GONBA»).** Контракт «любая
+ * строка, которую понимает `Number`, — это число» оказался **шире нужного**, и
+ * в двух местах это давало не «край, а 400», а **не то самое значение**:
+ *
+ *   1. **Не-десятичная запись.** `Number('0x10')` = `16`, `Number('0b101')` = `5`,
+ *      `Number('1e3')` = `1000` — то есть `?id=0x10` в маршрутах, где id
+ *      разбирается каноном (`/api/media/usage`, `/api/media/file/[id]`,
+ *      `/api/vk-import/queue/[id]/*`, `/api/bookings`), резолвился в
+ *      **медиафайл #16** (или в заявку со связью #16) — а не отказывал.
+ *      Для id это худший вид ответа: клиент думает, что отредалел #16, и
+ *      получает #16. Раньше от «не того числа» спасала только проверка
+ *      `Number.isSafeInteger`/`isInteger` — но она проверяет **результат**
+ *      разбора, а не сам формат записи: `16` — вполне «целое», просто не то.
+ *   2. **Небезопасное целое.** `readBoundedInt('99999999999999999999', { fallback: 1,
+ *      min: 1 })` давал `1e20` — `Number.isSafeInteger` на нём ложь, но проверки
+ *      не было. Дальше Drizzle считает `offset = (page - 1) * limit`
+ *      (`@payloadcms/drizzle` → `find/findMany.js`) → `1e22` → Postgres:
+ *      «bigint out of range» → **500** на маршруте списка очереди
+ *      (`/api/vk-import/queue`, где `page` шёл без верхней границы).
+ *
+ * **Контракт после правки.**
+ *
+ *   - **строка — только десятичная запись**: `12`, `' 12 '`, `'12.0'` — можно;
+ *     `'0x10'`, `'0b101'`, `'0o17'`, `'1e3'` — это «значения нет»;
+ *   - **`readBoundedInt` возвращает всегда точное целое** (`Number.isSafeInteger`),
+ *     то есть оно влезает и в SQL `bigint`, и в арифметику `OFFSET`;
+ *   - **`readPositiveInt` — тоже** (это было и раньше).
+ *
  * Модуль намеренно без `server-only` и без зависимостей: его берут и серверные
  * маршруты, и код, исполняемый вне Next-сборки.
  */
@@ -42,12 +70,24 @@ export type BoundedIntOptions = {
 }
 
 /**
- * Конечное число из значения входа; `null`, если это не число.
+ * Десятичная запись числа — **единственная**, которую принимает канон.
  *
- * Единственное место, где «строка → число» вообще происходит. Отдельный
- * экспорт, потому что разбор числа нужен в двух видах: с зажимом в границы
- * (`readBoundedInt` — для `limit`/`page`) и без зажима, «число или ничего»
- * (для id и счётчиков, где «значения нет» — это `null`, а не дефолт).
+ * `Number()` понимает больше, чем нужно: `'0x10'` → `16`, `'0b101'` → `5`,
+ * `'1e3'` → `1000`. Для id это «не то самое число» (см. докстринг модуля),
+ * поэтому такие записи отвергаются на входе, а не «чинятся» проверкой
+ * результата.
+ *
+ * Знак, целая часть и дробная часть — можно (`'12'`, `'-12'`, `'12.0'`,
+ * `'.5'`, `'+12'`); всё, что не десятичная запись, — не число.
+ */
+const DECIMAL_ONLY = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/
+
+/**
+ * Ядро разбора: значение → число или `null`.
+ *
+ * Число (`12`) — как было; строка — **только десятичная запись**; всё
+ * остальное (`true`, `[5]`, `{}`, `null`, `undefined`, `''`, `'abc'`,
+ * `'0x10'`, `'1e3'`) — `null`.
  *
  * **Почему `Number.isFinite`, а не `!Number.isNaN`.** `Number('1e999')` — это
  * `Infinity`, и `Infinity` — не `NaN`, то есть проверка «не NaN» его
@@ -56,15 +96,31 @@ export type BoundedIntOptions = {
  * и они доезжают до БД, где становятся либо нарушением внешнего ключа, либо
  * бессмысленным `numeric` в колонке.
  */
-export function readFiniteNumber(value: unknown): number | null {
+function parseDecimalNumber(value: unknown): number | null {
   if (typeof value === 'number') return Number.isFinite(value) ? value : null
   if (typeof value !== 'string') return null
 
   const trimmed = value.trim()
   if (trimmed === '') return null
+  if (!DECIMAL_ONLY.test(trimmed)) return null
 
   const parsed = Number(trimmed)
   return Number.isFinite(parsed) ? parsed : null
+}
+
+/**
+ * Конечное число из значения входа; `null`, если это не число.
+ *
+ * Единственное место, где «строка → число» вообще происходит. Отдельный
+ * экспорт, потому что разбор числа нужен в двух видах: с зажимом в границы
+ * (`readBoundedInt` — для `limit`/`page`) и без зажима, «число или ничего»
+ * (для id и счётчиков, где «значения нет» — это `null`, а не дефолт).
+ *
+ * **Строка — только десятичная запись** (см. `DECIMAL_ONLY`): `'0x10'` и
+ * `'1e3'` — это «значения нет», а не числа.
+ */
+export function readFiniteNumber(value: unknown): number | null {
+  return parseDecimalNumber(value)
 }
 
 /**
@@ -86,22 +142,15 @@ export function readFiniteNumber(value: unknown): number | null {
  * **Контракт.** Число (`12`) и числовая строка (`'12'`, `' 12 '`, `'12.0'`) —
  * принимаются: маршруты исторически принимают строковые id, и это менять
  * незачем. Всё остальное (`true`, `[5]`, `null`, объект, `''`, `'abc'`,
- * `'Infinity'`) — `null`, то есть «значения нет».
+ * `'Infinity'`, `'0x10'`, `'1e3'`) — `null`, то есть «значения нет».
  *
  * Отличие от `readIntegerId` (`utilities/requestBody.ts`): тот принимает
  * **только** число — потому что его вызывающие (UGC-маршруты) получают id из
  * JSON-тела, где клиент присылает именно число. Здесь контракт шире.
  */
 export function readPositiveInt(value: unknown): number | null {
-  if (typeof value === 'number') {
-    return Number.isSafeInteger(value) && value > 0 ? value : null
-  }
-  if (typeof value !== 'string') return null
-
-  const trimmed = value.trim()
-  if (trimmed === '') return null
-
-  const parsed = Number(trimmed)
+  const parsed = parseDecimalNumber(value)
+  if (parsed === null) return null
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null
 }
 
@@ -109,6 +158,13 @@ export function readPositiveInt(value: unknown): number | null {
  * Целое число из значения входа в заданных границах.
  *
  * Никогда не возвращает `NaN` и `Infinity` — это и есть весь смысл хелпера.
+ *
+ * **И всегда — точное целое.** `Number.isSafeInteger` на результате
+ * обязателен: значение из строки может оказаться не представимым точно
+ * (`'99999999999999999999'` → `1e20`), и такое `page` уезжает в SQL как
+ * `OFFSET (page - 1) * limit` → `1e22` → Postgres «bigint out of range» →
+ * 500. Значение, которое нельзя хранить точно, — **не значение**: берётся
+ * `fallback`.
  */
 export function readBoundedInt(value: unknown, options: BoundedIntOptions): number {
   const { fallback, min } = options
@@ -118,7 +174,9 @@ export function readBoundedInt(value: unknown, options: BoundedIntOptions): numb
   if (parsed === null) return fallback
 
   const truncated = Math.trunc(parsed)
-  if (truncated < min) return min
-  if (truncated > max) return max
-  return truncated
+  const clamped = truncated < min ? min : truncated > max ? max : truncated
+
+  // Границы (`min`/`max`) и `fallback` задаёт вызывающий — в проекте это малые
+  // числа. Значение, разобранное из входа, обязано быть точным.
+  return Number.isSafeInteger(clamped) ? clamped : fallback
 }
