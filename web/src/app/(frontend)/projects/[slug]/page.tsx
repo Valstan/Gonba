@@ -11,6 +11,7 @@ import RichText from '@/components/RichText'
 import { ProjectDetailEditor } from '@/components/InlineEdit/ProjectDetailEditor.client'
 import { queryProjectBySlug } from '../queries'
 import { readSlugParam } from '@/utilities/slugParam'
+import { formatLongDate, toDate } from '@/utilities/formatDate'
 import { withRetry } from '@/utilities/withRetry'
 import { projectCoverArt, projectEyebrow, projectNarrative } from '@/components/ProjectWorld/theme'
 
@@ -219,7 +220,7 @@ export default async function ProjectPage({ params: paramsPromise }: Args) {
                             🗓 {event.title as string}
                           </Link>
                           {event.startDate ? (
-                            <p className="text-xs text-muted-foreground">{new Date(event.startDate).toLocaleString('ru-RU', { dateStyle: 'long' })}</p>
+                            <p className="text-xs text-muted-foreground">{formatLongDate(toDate(event.startDate))}</p>
                           ) : null}
                         </li>
                       ))}

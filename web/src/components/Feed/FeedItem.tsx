@@ -2,6 +2,7 @@ import Link from 'next/link'
 import React from 'react'
 
 import { Media } from '@/components/Media'
+import { formatDateParts, formatPostDate, toDate } from '@/utilities/formatDate'
 import type { FeedEntry } from './types'
 
 const POST_TYPE_LABEL: Record<string, string> = {
@@ -9,21 +10,6 @@ const POST_TYPE_LABEL: Record<string, string> = {
   blog: 'История',
   announcement: 'Анонс',
   story: 'Рассказ',
-}
-
-const formatDate = (value: string | Date | null | undefined, withTime = false) => {
-  if (!value) return null
-  try {
-    const d = new Date(value)
-    return d.toLocaleString('ru-RU', {
-      day: '2-digit',
-      month: 'long',
-      year: 'numeric',
-      ...(withTime ? { hour: '2-digit', minute: '2-digit' } : {}),
-    })
-  } catch {
-    return null
-  }
 }
 
 type Props = {
@@ -34,10 +20,11 @@ type Props = {
 export const FeedItem: React.FC<Props> = ({ entry, projectSlug }) => {
   if (entry.kind === 'event') {
     const ev = entry.item
-    const date = ev.startDate ? new Date(ev.startDate) : null
-    const dd = date ? String(date.getDate()).padStart(2, '0') : null
-    const mm = date ? date.toLocaleString('ru-RU', { month: 'short' }).replace('.', '') : null
-    const time = date ? date.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) : null
+    const date = ev.startDate ? toDate(ev.startDate) : null
+    const parts = date ? formatDateParts(date) : null
+    const dd = parts?.day ?? null
+    const mm = parts?.month ?? null
+    const time = parts?.time ?? null
     return (
       <article className={`project-feed-card project-feed-card--event group relative overflow-hidden border shadow-sm${ev.heroImage ? '' : ' project-feed-card--text'}`}>
         {ev.heroImage ? (
@@ -83,7 +70,7 @@ export const FeedItem: React.FC<Props> = ({ entry, projectSlug }) => {
   }
 
   const post = entry.item
-  const dateLabel = formatDate(post.publishedAt)
+  const dateLabel = post.publishedAt ? formatPostDate(toDate(post.publishedAt)) : null
   const typeLabel = post.postType ? POST_TYPE_LABEL[post.postType] || 'Запись' : 'Запись'
   const excerpt = post.meta?.description || null
 

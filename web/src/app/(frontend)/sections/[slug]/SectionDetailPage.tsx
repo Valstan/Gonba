@@ -10,6 +10,7 @@ import type { CardPostData } from '@/components/Card'
 import { Media } from '@/components/Media'
 import type { Media as MediaType } from '@/payload-types'
 import { formatPrice } from '@/utilities/formatPrice'
+import { formatLongDate, toDate } from '@/utilities/formatDate'
 import { withRetry } from '@/utilities/withRetry'
 
 type Args = {
@@ -321,9 +322,7 @@ export default async function SectionDetailPage({ params: paramsPromise }: Args)
                         </Link>
                         {event.startDate && (
                           <p className="mt-1 text-sm text-muted-foreground">
-                            {new Date(event.startDate).toLocaleString('ru-RU', {
-                              dateStyle: 'long',
-                            })}
+                            {formatLongDate(toDate(event.startDate))}
                           </p>
                         )}
                       </div>

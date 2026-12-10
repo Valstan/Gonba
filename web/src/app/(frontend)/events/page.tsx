@@ -7,6 +7,7 @@ import React from 'react'
 import { Breadcrumbs } from '@/components/Breadcrumbs'
 import { AdminManageActions } from '@/components/AdminOverlay'
 import { Media } from '@/components/Media'
+import { formatDateParts, toDate } from '@/utilities/formatDate'
 import { withRetry } from '@/utilities/withRetry'
 import { SITE } from '@/seo/site'
 
@@ -38,7 +39,7 @@ export default async function EventsPage() {
   today.setHours(0, 0, 0, 0)
   const datedEvents = events.docs.map((event) => ({
     event,
-    date: event.startDate ? new Date(event.startDate) : null,
+    date: event.startDate ? toDate(event.startDate) : null,
   }))
   const upcoming = datedEvents.filter(({ date }) => !date || date >= today)
   const past = datedEvents
@@ -47,23 +48,26 @@ export default async function EventsPage() {
 
   const renderEvents = (items: typeof datedEvents) => (
     <div className="event-showcase">
-      {items.map(({ event, date }) => (
-        <article key={event.id} className="event-showcase__card">
-          {event.heroImage && typeof event.heroImage !== 'string' ? (
-            <div className="event-showcase__media"><Media resource={event.heroImage} imgClassName="h-full w-full object-cover" /></div>
-          ) : <div className="event-showcase__media is-placeholder" aria-hidden />}
-          <div className="event-showcase__date">
-            <strong>{date ? date.toLocaleDateString('ru-RU', { day: '2-digit' }) : '—'}</strong>
-            <span>{date ? date.toLocaleDateString('ru-RU', { month: 'short' }).replace('.', '') : ''}</span>
-          </div>
-          <div className="event-showcase__content">
-            <p>{date ? date.toLocaleString('ru-RU', { weekday: 'long', hour: '2-digit', minute: '2-digit' }) : 'Дата уточняется'}</p>
-            <h3><Link href={`/events/${event.slug}`}>{event.title}</Link></h3>
-            {event.summary && <div>{event.summary}</div>}
-            <Link href={`/events/${event.slug}`} className="event-showcase__more">Подробнее ↗</Link>
-          </div>
-        </article>
-      ))}
+      {items.map(({ event, date }) => {
+        const parts = date ? formatDateParts(date) : null
+        return (
+          <article key={event.id} className="event-showcase__card">
+            {event.heroImage && typeof event.heroImage !== 'string' ? (
+              <div className="event-showcase__media"><Media resource={event.heroImage} imgClassName="h-full w-full object-cover" /></div>
+            ) : <div className="event-showcase__media is-placeholder" aria-hidden />}
+            <div className="event-showcase__date">
+              <strong>{parts ? parts.day : '—'}</strong>
+              <span>{parts ? parts.month : ''}</span>
+            </div>
+            <div className="event-showcase__content">
+              <p>{parts ? parts.weekdayTime : 'Дата уточняется'}</p>
+              <h3><Link href={`/events/${event.slug}`}>{event.title}</Link></h3>
+              {event.summary && <div>{event.summary}</div>}
+              <Link href={`/events/${event.slug}`} className="event-showcase__more">Подробнее ↗</Link>
+            </div>
+          </article>
+        )
+      })}
     </div>
   )
 

@@ -6,6 +6,7 @@ import { notFound } from 'next/navigation'
 import { Breadcrumbs } from '@/components/Breadcrumbs'
 import { Media } from '@/components/Media'
 import { queryProjectBySlug } from '../../queries'
+import { formatDateTime, toDate } from '@/utilities/formatDate'
 import { withRetry } from '@/utilities/withRetry'
 
 export const dynamic = 'force-static'
@@ -77,7 +78,7 @@ export default async function ProjectEventsPage({ params: paramsPromise }: Args)
                     {event.title}
                   </Link>
                 </h2>
-                {event.startDate ? <p className="mt-2 text-sm text-muted-foreground">{new Date(event.startDate).toLocaleString('ru-RU')}</p> : null}
+                {event.startDate ? <p className="mt-2 text-sm text-muted-foreground">{formatDateTime(toDate(event.startDate))}</p> : null}
                 {event.summary ? <p className="mt-2 text-sm text-muted-foreground">{event.summary}</p> : null}
               </article>
             ))

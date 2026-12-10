@@ -1,5 +1,6 @@
 import React from 'react'
 
+import { formatChatDateTime, toDate } from '@/utilities/formatDate'
 import { cn } from '@/utilities/ui'
 
 type Props = {
@@ -8,20 +9,6 @@ type Props = {
   createdAt: string | Date
   isNew?: boolean
   isOwn?: boolean
-}
-
-const formatTime = (value: string | Date) => {
-  try {
-    const d = new Date(value)
-    return d.toLocaleString('ru-RU', {
-      day: '2-digit',
-      month: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-    })
-  } catch {
-    return ''
-  }
 }
 
 export const MessageBubble: React.FC<Props> = ({ authorName, body, createdAt, isNew, isOwn }) => {
@@ -36,7 +23,7 @@ export const MessageBubble: React.FC<Props> = ({ authorName, body, createdAt, is
     >
       <div className="flex items-baseline justify-between gap-2">
         <span className="text-sm font-semibold text-[var(--project-accent)]">{authorName}</span>
-        <time className="text-[10px] tabular-nums text-muted-foreground">{formatTime(createdAt)}</time>
+        <time className="text-[10px] tabular-nums text-muted-foreground">{formatChatDateTime(toDate(createdAt))}</time>
       </div>
       <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{body}</p>
     </div>

@@ -10,6 +10,7 @@ import { Breadcrumbs } from '@/components/Breadcrumbs'
 import { AdminOverlay } from '@/components/AdminOverlay'
 import { collectionStaticParams, makeDocBySlugQuery } from '@/app/(frontend)/queries/collectionDoc'
 import { generateMeta } from '@/utilities/generateMeta'
+import { formatDateTime, toDate } from '@/utilities/formatDate'
 import { readSlugParam } from '@/utilities/slugParam'
 import { JsonLd } from '@/components/seo/JsonLd'
 import { eventJsonLd } from '@/seo/jsonld'
@@ -75,7 +76,7 @@ export default async function EventPage({ params: paramsPromise }: Args) {
           {event.summary && <p className="mt-2 text-sm text-muted-foreground">{event.summary}</p>}
           {event.startDate && (
             <p className="mt-2 text-sm text-muted-foreground">
-              {new Date(event.startDate).toLocaleString('ru-RU')}
+              {formatDateTime(toDate(event.startDate))}
             </p>
           )}
         </div>
