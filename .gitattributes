@@ -3,6 +3,16 @@
 # Нормализуем на всех машинах.
 *.sh text eol=lf
 
+# Node-скрипты с shebang — тот же класс. CRLF в файле ломает ТРИ вещи:
+#   1) прямой запуск (shebang `#!/usr/bin/env node` превращается в `node\r` —
+#      «env: 'node\r': No such file or directory»);
+#   2) импорт такого файла в vitest: трансформ не срезает shebang у файла с CRLF
+#      → «SyntaxError: Invalid or unexpected token» (инт-тест
+#      tests/int/merge-env-from-vault.int.spec.ts падал на Windows-машине);
+#   3) проверка shebang-файлов гартом «файл с shebang обязан быть под eol=lf».
+# Блобы в репозитории уже LF (i/lf) — правило чинит только выкладку на диск.
+*.mjs text eol=lf
+
 # Юниты systemd монтируются копированием с бокса (`sudo cp`): CRLF внутри значения
 # директивы — тот же класс, что CRLF в шелл-скрипте. Держим LF на всех машинах.
 *.service text eol=lf
