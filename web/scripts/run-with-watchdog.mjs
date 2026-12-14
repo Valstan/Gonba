@@ -25,6 +25,18 @@ const idleMs = parseNumberArg('--idle-ms', 120000)
 const stagnationMs = parseNumberArg('--stagnation-ms', 180000)
 const maxMs = parseNumberArg('--max-ms', 900000)
 
+// На Windows `npm` — это `npm.cmd`, а `spawn` не умеет резолвить PATHEXT: без shell
+// получаем `Error: spawn npm ENOENT` (и `npm run build` / `npm run test:int` не
+// запускаются вовсе). Node 18.20+ и не даёт запускать .cmd без shell. Поэтому на
+// Windows идём через cmd.exe, на Linux поведение не меняется: там `shell` остаётся
+// выключенным, всё как было.
+//
+// Команда на Windows склеивается в строку: `shell: true` вместе с массивом
+// аргументов Node ругается (DEP0190 — аргументы склеиваются без экранирования).
+// Аргументы здесь наши, не пользовательские, но лишнее предупреждение в stderr
+// каждой сборки — тоже шум, поэтому обходимся строкой.
+const isWindows = process.platform === 'win32'
+
 let lastOutputAt = Date.now()
 let lastProgressAt = Date.now()
 let lastNormalizedLine = ''
@@ -41,10 +53,14 @@ const normalizeLine = (line) => {
     .trim()
 }
 
-const child = spawn(commandArgs[0], commandArgs.slice(1), {
+const spawnOptions = {
   stdio: ['inherit', 'pipe', 'pipe'],
   env: process.env,
-})
+}
+
+const child = isWindows
+  ? spawn(commandArgs.join(' '), { ...spawnOptions, shell: true })
+  : spawn(commandArgs[0], commandArgs.slice(1), spawnOptions)
 
 const handleChunk = (chunk, write) => {
   const text = chunk.toString()
@@ -68,6 +84,21 @@ const stop = (reason, code = 124) => {
   if (finished) return
   finished = true
   console.error(`\n[watchdog] ${reason}`)
+  if (isWindows) {
+    // cmd.exe не пересылает сигнал потомку: убить только его — значит оставить
+    // живым «молчаливый» next build, ради которого watchdog и стоит. Гасим дерево.
+    const killer = spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' })
+    const fallback = setTimeout(() => process.exit(code), 5000)
+    killer.on('exit', () => {
+      clearTimeout(fallback)
+      process.exit(code)
+    })
+    killer.on('error', () => {
+      clearTimeout(fallback)
+      process.exit(code)
+    })
+    return
+  }
   child.kill('SIGTERM')
   setTimeout(() => child.kill('SIGKILL'), 5000).unref()
   process.exit(code)
