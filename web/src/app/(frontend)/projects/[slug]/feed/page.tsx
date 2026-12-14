@@ -20,7 +20,7 @@ type Args = {
 
 export const generateMetadata = async ({ params }: Args) => {
   const { slug } = await params
-  const project = await queryProjectBySlug({ slug })
+  const project = await queryProjectBySlug(slug)
   if (!project) return { title: 'Проект не найден' }
   return { title: `${project.title} — Жизнь проекта` }
 }
@@ -36,7 +36,7 @@ function isValidFilter(value: string | undefined): FeedTypeFilter {
 
 export default async function ProjectFeedPage({ params: paramsPromise, searchParams: searchParamsPromise }: Args) {
   const { slug } = await paramsPromise
-  const project = await queryProjectBySlug({ slug })
+  const project = await queryProjectBySlug(slug)
   if (!project) return notFound()
 
   const sp = await searchParamsPromise

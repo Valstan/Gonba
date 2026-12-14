@@ -36,7 +36,7 @@ export async function generateMetadata({ params: paramsPromise }: Args): Promise
   // slug с буквальным `%` ронял страницу в 500, а slug с буквальным `%XX`
   // искался как другой адрес. См. `utilities/slugParam.ts`.
   const slugParam = readSlugParam(slug)
-  const service = await queryServiceBySlug({ slug: slugParam })
+  const service = await queryServiceBySlug(slugParam)
 
   return generateMeta({ doc: service })
 }
@@ -46,7 +46,7 @@ export default async function ServicePage({ params: paramsPromise }: Args) {
   const slugParam = readSlugParam(slug)
   const url = `/services/${slugParam}`
 
-  const service = await queryServiceBySlug({ slug: slugParam })
+  const service = await queryServiceBySlug(slugParam)
   if (!service) return <PayloadRedirects url={url} />
   const serviceEditUrl = `/admin/collections/services/${service.id}`
 

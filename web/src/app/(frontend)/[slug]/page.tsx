@@ -40,9 +40,7 @@ export default async function Page({ params: paramsPromise }: Args) {
   const url = '/' + slugParam
   let page: RequiredDataFromCollectionSlug<'pages'> | null
 
-  page = await queryPageBySlug({
-    slug: slugParam,
-  })
+  page = await queryPageBySlug(slugParam)
 
   // Remove this code once your website is seeded
   if (!page && slug === 'home') {
@@ -85,9 +83,7 @@ export async function generateMetadata({ params: paramsPromise }: Args): Promise
   // Тот же slug, что и на странице: значение из параметра маршрута (Next уже
   // декодировал его) — см. `utilities/slugParam.ts`.
   const slugParam = readSlugParam(slug)
-  const page = await queryPageBySlug({
-    slug: slugParam,
-  })
+  const page = await queryPageBySlug(slugParam)
 
   return generateMeta({ doc: page })
 }

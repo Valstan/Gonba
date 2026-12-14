@@ -180,10 +180,16 @@ const toLocaleStringArgs = (code: string): string[] => {
  *   3. `getMonth()` **и** `getDate()` вместе — ручная сборка `ММ/ДД/ГГГГ`.
  *      Одиночный `getFullYear()` — это «текущий год» (подвал, ключ объекта в
  *      `server/ugc/s3.ts`), другое правило с другим контрактом.
+ *   4. `Intl.DateTimeFormat` — **печать даты через готовый форматтер**. Этот
+ *      признак добавлен при оптимизации: модуль правила печатает даты не через
+ *      `toLocaleString`, а через кэшированные `Intl.DateTimeFormat` (см.
+ *      `utilities/formatDate.ts` — «Наборы опций `Intl`»), и без этого признака
+ *      гарт перестал бы видеть **само место, где правило живёт**.
  */
 const printsDateLocally = (code: string): boolean => {
   if (/toLocaleDateString\s*\(/.test(code)) return true
   if (/toLocaleTimeString\s*\(/.test(code)) return true
+  if (/Intl\.DateTimeFormat\s*\(/.test(code)) return true
   for (const args of toLocaleStringArgs(code)) {
     if (DATE_OPTIONS.test(args)) return true
     if (/new Date\s*\(/.test(args)) return true

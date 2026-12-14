@@ -24,7 +24,7 @@ type Args = {
 
 export const generateMetadata = async ({ params }: Args) => {
   const { slug } = await params
-  const project = await queryProjectBySlug({ slug })
+  const project = await queryProjectBySlug(slug)
   if (!project) {
     return {
       title: 'Проект не найден',
@@ -38,7 +38,7 @@ export const generateMetadata = async ({ params }: Args) => {
 
 export default async function ProjectPostsPage({ params: paramsPromise, searchParams: searchParamsPromise }: Args) {
   const { slug } = await paramsPromise
-  const project = await queryProjectBySlug({ slug })
+  const project = await queryProjectBySlug(slug)
   if (!project) return notFound()
 
   const { page: pageParam } = await searchParamsPromise

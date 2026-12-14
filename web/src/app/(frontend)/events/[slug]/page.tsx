@@ -38,7 +38,7 @@ export async function generateMetadata({ params: paramsPromise }: Args): Promise
   // slug с буквальным `%` ронял страницу в 500, а slug с буквальным `%XX`
   // искался как другой адрес. См. `utilities/slugParam.ts`.
   const slugParam = readSlugParam(slug)
-  const event = await queryEventBySlug({ slug: slugParam })
+  const event = await queryEventBySlug(slugParam)
 
   return generateMeta({ doc: event })
 }
@@ -48,7 +48,7 @@ export default async function EventPage({ params: paramsPromise }: Args) {
   const slugParam = readSlugParam(slug)
   const url = `/events/${slugParam}`
 
-  const event = await queryEventBySlug({ slug: slugParam })
+  const event = await queryEventBySlug(slugParam)
   if (!event) return <PayloadRedirects url={url} />
   const eventEditUrl = `/admin/collections/events/${event.id}`
 

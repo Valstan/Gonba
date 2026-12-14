@@ -23,7 +23,7 @@ type LayoutProps = {
 
 export default async function ProjectLayout({ children, params }: LayoutProps) {
   const { slug } = await params
-  const [project, projects] = await Promise.all([queryProjectBySlug({ slug }), queryProjects()])
+  const [project, projects] = await Promise.all([queryProjectBySlug(slug), queryProjects()])
   if (!project) return notFound()
 
   // Единый источник accent + мотива: явные поля проекта или детерминированный

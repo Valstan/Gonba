@@ -28,6 +28,7 @@
     "search:reindex": "tsx scripts/reindex-search.ts",
     "content:plan": "tsx scripts/apply-gonba-content-plan.ts",
     "media:migrate-yadisk": "tsx scripts/migrate-media-to-yandex.ts",
+    "bench:hot-paths": "tsx scripts/bench-hot-paths.ts",
     "deadcode": "NODE_OPTIONS=--max-old-space-size=4096 knip"
   },
   "dependencies": {

@@ -36,7 +36,7 @@ export async function generateMetadata({ params: paramsPromise }: Args): Promise
   // slug с буквальным `%` ронял страницу в 500, а slug с буквальным `%XX`
   // искался как другой адрес. См. `utilities/slugParam.ts`.
   const slugParam = readSlugParam(slug)
-  const product = await queryProductBySlug({ slug: slugParam })
+  const product = await queryProductBySlug(slugParam)
 
   return generateMeta({ doc: product })
 }
@@ -46,7 +46,7 @@ export default async function ProductPage({ params: paramsPromise }: Args) {
   const slugParam = readSlugParam(slug)
   const url = `/shop/${slugParam}`
 
-  const product = await queryProductBySlug({ slug: slugParam })
+  const product = await queryProductBySlug(slugParam)
   if (!product) return <PayloadRedirects url={url} />
   const productEditUrl = `/admin/collections/products/${product.id}`
 

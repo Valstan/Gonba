@@ -41,7 +41,7 @@ export default async function Post({ params: paramsPromise }: Args) {
   // искался как другой адрес. См. `utilities/slugParam.ts`.
   const slugParam = readSlugParam(slug)
   const url = '/posts/' + slugParam
-  const post = await queryPostBySlug({ slug: slugParam })
+  const post = await queryPostBySlug(slugParam)
 
   if (!post) return <PayloadRedirects url={url} />
 
@@ -107,7 +107,7 @@ export async function generateMetadata({ params: paramsPromise }: Args): Promise
   // Тот же slug, что и на странице: значение из параметра маршрута (Next уже
   // декодировал его) — см. `utilities/slugParam.ts`.
   const slugParam = readSlugParam(slug)
-  const post = await queryPostBySlug({ slug: slugParam })
+  const post = await queryPostBySlug(slugParam)
 
   return generateMeta({ doc: post })
 }
