@@ -282,6 +282,50 @@ jobs:
             sleep 3
           done
 
+      - name: Pre-render probe — DNS и HTTP к собственному домену (с раннера)
+        # Что охраняем: пререндер идёт из CI и ходит по сети за пределами туннеля
+        # (картинки/метаданные сайта, оптимизатор Next). Если раннер или бокс
+        # резолвят наш домен в МЁРТВЫЙ IP (остаточный DNS-кэш после переезда,
+        # TTL до 3 ч) — пререндер виснет до таймаута 60 с на страницу, и сборка
+        # падает с невнятным «took more than 60 seconds».
+        #
+        # Зонд печатает ЧТО видит раннер (системный резолвер) и ЧТО отдаёт
+        # публичный DoH — расхождение = устаревший кэш, и это ровно тот класс
+        # отказа, который мы чиним. Ничего не падаем: это диагностика, а не гейт.
+        # Секреты в вывод не попадают — печатается только хост и IP-адреса.
+        run: |
+          set -eo pipefail
+
+          SITE_URL=$(grep -E '^NEXT_PUBLIC_SERVER_URL=' web/.env | head -1 | cut -d= -f2- | tr -d '"'"'"' ')
+          if [ -z "${SITE_URL}" ]; then
+            echo "::warning::В web/.env нет NEXT_PUBLIC_SERVER_URL — зонд пропущен."
+            exit 0
+          fi
+          SITE_HOST=$(printf '%s' "${SITE_URL}" | sed -E 's#^https?://##; s#/.*$##')
+          echo "Сайт: ${SITE_HOST}"
+
+          RESOLVER_IPS=$(getent ahostsv4 "${SITE_HOST}" | awk '{print $1}' | sort -u | tr '\n' ' ' || true)
+          DOH_IPS=$(curl -sS --max-time 15 "https://dns.google/resolve?name=${SITE_HOST}&type=A" \
+            | jq -r '.Answer[]? | select(.type == 1) | .data' | sort -u | tr '\n' ' ' || true)
+          echo "Резолвер раннера: ${RESOLVER_IPS:-<пусто>}"
+          echo "Публичный DoH:    ${DOH_IPS:-<пусто>}"
+
+          if [ -n "${DOH_IPS}" ] && [ "${RESOLVER_IPS}" != "${DOH_IPS}" ]; then
+            echo "::warning::Резолвер раннера отдаёт IP, отличный от публичного DoH — вероятен устаревший DNS-кэш (остаток TTL после переезда)."
+          fi
+
+          for path in /api/health /api/media/file/177; do
+            CODE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 "${SITE_URL}${path}" || true)
+            TIME=$(curl -s -o /dev/null -w '%{time_total}' --max-time 30 "${SITE_URL}${path}" || true)
+            echo "Проба ${path}: код=${CODE} время=${TIME}s"
+          done
+
+          # Оптимизатор Next с АБСОЛЮТНЫМ url (как в пререндере/рантайме)
+          ABS_ENC=$(printf '%s' "${SITE_URL}/api/media/file/177" | jq -sRr @uri)
+          CODE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 "${SITE_URL}/_next/image?url=${ABS_ENC}&w=640&q=75" || true)
+          TIME=$(curl -s -o /dev/null -w '%{time_total}' --max-time 30 "${SITE_URL}/_next/image?url=${ABS_ENC}&w=640&q=75" || true)
+          echo "Проба /_next/image (абсолютный url): код=${CODE} время=${TIME}s"
+
       - name: Build (standalone, prerender из прод-БД)
         working-directory: web
         env:
