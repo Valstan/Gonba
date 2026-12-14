@@ -47,7 +47,11 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Лимит job'а. Сборка после снимка БД занимает ~3,5 минуты, а доставка
+    # артефакта (39 МБ) по каналу до нового VPS — дольше: канал теряет пакеты
+    # и одно соединение даёт единицы КБ/с (замер 14.12), поэтому артефакт
+    # едет параллельными частями, а лимит стоит с запасом.
+    timeout-minutes: 60
     # При workflow_run запускаемся только если CI прошёл успешно
     if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
     defaults:
@@ -595,7 +599,41 @@ jobs:
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.build_only) }}
         run: |
           set -e
-          scp -q gonba-app.tgz GONBA:/tmp/gonba-app.tgz
+          # Доставка артефакта (39 МБ) по SSH к боксу. Канал до нового VPS теряет
+          # пакеты: на стороне бокса окно TCP схлопывается до 2–3 сегментов,
+          # из-за чего ОДНО соединение даёт 8–25 КБ/с (замер 14.12: 7 МБ за
+          # 15 минут, до полного размера — больше часа, и job упирался в
+          # лимит). Поэтому артефакт режется на части и они кладутся
+          # ПАРАЛЛЕЛЬНО: у каждого соединения своё окно, суммарная скорость
+          # выше. Контроль целостности — sha256 на обеих сторонах.
+          rm -f /tmp/gonba-chunk-*
+          split -b 4M -d -a 3 gonba-app.tgz /tmp/gonba-chunk-
+          CHUNKS=$(ls /tmp/gonba-chunk-* | wc -l)
+          echo "Артефакт разбит на ${CHUNKS} частей по 4 МБ; кладём параллельно"
+          PIDS=""
+          for f in /tmp/gonba-chunk-*; do
+            timeout 1500 scp -q "$f" GONBA:"/tmp/${f##*/}" &
+            PIDS="$PIDS $!"
+          done
+          FAILED=0
+          for p in $PIDS; do
+            wait "$p" || FAILED=1
+          done
+          rm -f /tmp/gonba-chunk-*
+          if [ "${FAILED}" != 0 ]; then
+            echo "::error::Хотя бы одна часть артефакта не передалась — деплой не продолжаем."
+            exit 1
+          fi
+          ssh GONBA 'cat /tmp/gonba-chunk-* > /tmp/gonba-app.tgz && rm -f /tmp/gonba-chunk-* && sha256sum /tmp/gonba-app.tgz | cut -d" " -f1' > /tmp/gonba-remote-sha.txt
+          REMOTE_SHA=$(cat /tmp/gonba-remote-sha.txt | tr -d '\r\n')
+          LOCAL_SHA=$(sha256sum gonba-app.tgz | cut -d' ' -f1)
+          echo "sha256 на боксе:    ${REMOTE_SHA}"
+          echo "sha256 на раннере:  ${LOCAL_SHA}"
+          if [ "${REMOTE_SHA}" != "${LOCAL_SHA}" ]; then
+            echo "::error::Контрольная сумма артефакта на боксе не совпала с раннером — деплой не продолжаем."
+            exit 1
+          fi
+          echo "sha256 артефакта совпал."
           ssh GONBA 'bash -s' "${{ github.event.workflow_run.head_sha || github.sha }}" <<'REMOTE'
           set -e
           SHA="$1"
