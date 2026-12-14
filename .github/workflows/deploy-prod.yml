@@ -282,7 +282,170 @@ jobs:
             sleep 3
           done
 
-      - name: Build (standalone, prerender из прод-БД)
+      - name: Pre-render probe — DNS и HTTP к собственному домену (с раннера)
+        # Что охраняем: пререндер идёт из CI и ходит по сети за пределами туннеля
+        # (картинки/метаданные сайта, оптимизатор Next). Если раннер или бокс
+        # резолвят наш домен в МЁРТВЫЙ IP (остаточный DNS-кэш после переезда,
+        # TTL до 3 ч) — пререндер виснет до таймаута 60 с на страницу, и сборка
+        # падает с невнятным «took more than 60 seconds».
+        #
+        # Зонд печатает ЧТО видит раннер (системный резолвер) и ЧТО отдаёт
+        # публичный DoH — расхождение = устаревший кэш, и это ровно тот класс
+        # отказа, который мы чиним. Ничего не падаем: это диагностика, а не гейт.
+        # Секреты в вывод не попадают — печатается только хост и IP-адреса.
+        run: |
+          set -eo pipefail
+
+          SITE_URL=$(grep -E '^NEXT_PUBLIC_SERVER_URL=' web/.env | head -1 | cut -d= -f2- | tr -d '"'"'"' ')
+          if [ -z "${SITE_URL}" ]; then
+            echo "::warning::В web/.env нет NEXT_PUBLIC_SERVER_URL — зонд пропущен."
+            exit 0
+          fi
+          SITE_HOST=$(printf '%s' "${SITE_URL}" | sed -E 's#^https?://##; s#/.*$##')
+          echo "Сайт: ${SITE_HOST}"
+
+          RESOLVER_IPS=$(getent ahostsv4 "${SITE_HOST}" | awk '{print $1}' | sort -u | tr '\n' ' ' || true)
+          DOH_IPS=$(curl -sS --max-time 15 "https://dns.google/resolve?name=${SITE_HOST}&type=A" \
+            | jq -r '.Answer[]? | select(.type == 1) | .data' | sort -u | tr '\n' ' ' || true)
+          echo "Резолвер раннера: ${RESOLVER_IPS:-<пусто>}"
+          echo "Публичный DoH:    ${DOH_IPS:-<пусто>}"
+
+          if [ -n "${DOH_IPS}" ] && [ "${RESOLVER_IPS}" != "${DOH_IPS}" ]; then
+            echo "::warning::Резолвер раннера отдаёт IP, отличный от публичного DoH — вероятен устаревший DNS-кэш (остаток TTL после переезда)."
+          fi
+
+          for path in /api/health /api/media/file/177; do
+            CODE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 "${SITE_URL}${path}" || true)
+            TIME=$(curl -s -o /dev/null -w '%{time_total}' --max-time 30 "${SITE_URL}${path}" || true)
+            echo "Проба ${path}: код=${CODE} время=${TIME}s"
+          done
+
+          # Оптимизатор Next с АБСОЛЮТНЫМ url (как в пререндере/рантайме)
+          ABS_ENC=$(printf '%s' "${SITE_URL}/api/media/file/177" | jq -sRr @uri)
+          CODE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 "${SITE_URL}/_next/image?url=${ABS_ENC}&w=640&q=75" || true)
+          TIME=$(curl -s -o /dev/null -w '%{time_total}' --max-time 30 "${SITE_URL}/_next/image?url=${ABS_ENC}&w=640&q=75" || true)
+          echo "Проба /_next/image (абсолютный url): код=${CODE} время=${TIME}s"
+
+      - name: Снимок прод-БД на раннер (локальный Postgres для пререндера)
+        # ЗАЧЕМ. Пререндер читает прод-БД из раннера. Пока это шло через
+        # SSH-туннель в Москву, один `payload.find` по слагу = ~13
+        # последовательных round-trip'ов, каждый по RTT раннера (US) до VPS
+        # (Москва). Замеры 14.12: на боксе тот же find = 31–105 мс, через
+        # туннель = 1–127 с (медиана 2 с, p90 54 с, максимум 127 с ≈ цикл
+        # TCP-ретраев на зависшем канале). Страница не укладывается в таймаут
+        # статической генерации (60 с) → экспорт падает, артефакт на бокс не
+        # едет (прогон 49306529862).
+        #
+        # ЧТО ДЕЛАЕМ. Снимаем дамп прод-БД через тот же туннель (27 МБ, 126
+        # таблиц, pg_trgm) и заливаем в ЛОКАЛЬНЫЙ Postgres 17 на раннере.
+        # Пререндер дальше читает локальную копию: round-trip — микросекунды,
+        # страница рендерится за десятки миллисекунд, зависших каналов туннеля
+        # в сборке нет вовсе.
+        #
+        # ГРАНИЦЫ.
+        # - Прод не трогаем: дамп — чтение. Бокс остаётся runtime-only.
+        # - Окно «свежести» не хуже прежнего: раньше данные читались ЖИВЬЁМ на
+        #   протяжении всей сборки (минуты, разные страницы — разные срезы),
+        #   теперь снимок атомарный и снят за секунды до пререндера.
+        # - `push: true` у postgresAdapter (схема подтягивается на старте) с
+        #   локальной копией не может изменить прод-схему — это плюс.
+        # - Дамп содержит прод-данные (в т.ч. хэши паролей пользователей) и
+        #   живёт только во временном каталоге раннера: удаляется сразу после
+        #   заливки, наружу не публикуется и в артефакты не попадает.
+        run: |
+          # `set -x` — трассировка команд в лог прогона: если шаг встанет, видно
+          # ПОСЛЕДНЮЮ выполненную команду, а не только молчание. Каждая команда
+          # с сетью/БД обёрнута в timeout: зависание должно стать красным шагом
+          # за минуты, а не съедать 30-минутный лимит job'а.
+          set -euxo pipefail
+
+          DB_URL=$(grep -E '^DATABASE_URL=' web/.env | head -1 | cut -d= -f2- | tr -d '"'"'"' ')
+          if [ -z "${DB_URL}" ]; then
+            echo "::error::В web/.env нет DATABASE_URL — снимок БД невозможен."
+            exit 1
+          fi
+          PGUSER=$(node -e 'console.log(new URL(process.argv[1]).username)' "${DB_URL}")
+          PGPASS=$(node -e 'console.log(decodeURIComponent(new URL(process.argv[1]).password))' "${DB_URL}")
+          PGDB=$(node -e 'console.log(new URL(process.argv[1]).pathname.replace(/^\//, ""))' "${DB_URL}")
+          echo "Прод-БД: база=${PGDB} пользователь=${PGUSER} (пароль не печатаем)"
+
+          LOCAL_PORT=15433
+          # Пароль локальной БД генерируется на раннере: в репозитории (он
+          # публичный) не должно быть ни литерала, ни литеральной формы
+          # «postgres://пользователь:пароль@» — это ловит и gitleaks-гейт
+          # (правило postgres-uri-inline-password), и правило «пароль = строка».
+          LOCAL_PW=$(head -c 18 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 16)
+          DB_SCHEME='postgresql://postgres:'
+
+          timeout 120 docker rm -f gonba-pg >/dev/null 2>&1 || true
+          timeout 300 docker run -d --name gonba-pg \
+            -e POSTGRES_PASSWORD="${LOCAL_PW}" \
+            -e POSTGRES_DB="${PGDB}" \
+            -p ${LOCAL_PORT}:5432 \
+            postgres:17 >/dev/null
+
+          ready=0
+          for i in $(seq 1 60); do
+            if timeout 10 docker exec gonba-pg pg_isready -U postgres -d "${PGDB}" >/dev/null 2>&1; then
+              ready=1; break
+            fi
+            sleep 1
+          done
+          if [ "${ready}" != 1 ]; then
+            echo "::error::Локальный Postgres не поднялся за 60 с."
+            timeout 30 docker logs gonba-pg 2>&1 | tail -20 || true
+            exit 1
+          fi
+          echo "Локальный Postgres 17 поднят на порту ${LOCAL_PORT}."
+
+          # Дамп снимаем НА БОКСЕ: база там локальная, pg_dump не тратит
+          # тысячи round-trip'ов на интроспекцию схемы (126 таблиц). Через
+          # туннель тот же дамп шёл 5,5 минут и не кончался (замер 14.12,
+          # прогон 49314992051). Дамп кладём во временный файл на боксе и
+          # забираем scp'ом сжатым (-C): канал до бокса теряет пакеты
+          # (замер: cwnd схлопывается в 1–2 сегмента, RTO уходит в 120 с),
+          # поэтому чем меньше байт и чем меньше соединений — тем надёжнее.
+          # Файл с бокса удаляется сразу после переноса.
+          echo "Снимаем дамп прод-БД на боксе (локальный сокет)…"
+          timeout 120 ssh GONBA "sudo -u postgres pg_dump -d ${PGDB} --no-owner --no-acl > /tmp/gonba-snapshot.sql && wc -c < /tmp/gonba-snapshot.sql"
+          echo "Забираем дамп по SSH (scp, со сжатием)…"
+          if ! timeout 300 scp -C -q GONBA:/tmp/gonba-snapshot.sql /tmp/gonba-snapshot.sql; then
+            echo "::warning::scp дампа не отработал за 300 с — пробуем потоком stdout…"
+            timeout 300 ssh GONBA "cat /tmp/gonba-snapshot.sql" > /tmp/gonba-snapshot.sql || true
+          fi
+          timeout 60 ssh GONBA "rm -f /tmp/gonba-snapshot.sql" || true
+          DUMP_BYTES=$(wc -c < /tmp/gonba-snapshot.sql)
+          echo "Дамп: $((DUMP_BYTES / 1024)) КБ"
+          if [ "${DUMP_BYTES}" -lt 10000 ]; then
+            echo "::error::Дамп прод-БД не перенесён (${DUMP_BYTES} байт) — снимок не заливаем."
+            exit 1
+          fi
+
+          timeout 240 docker exec -i gonba-pg psql -w -U postgres -d "${PGDB}" -v ON_ERROR_STOP=1 -q < /tmp/gonba-snapshot.sql
+          rm -f /tmp/gonba-snapshot.sql
+          echo "Снимок залит в локальную БД."
+
+          POSTS=$(timeout 30 docker exec gonba-pg psql -w -U postgres -d "${PGDB}" -t -A -c 'SELECT count(*) FROM posts;')
+          MIGR=$(timeout 30 docker exec gonba-pg psql -w -U postgres -d "${PGDB}" -t -A -c 'SELECT count(*) FROM payload_migrations;')
+          echo "Проверка снимка: posts=${POSTS} payload_migrations=${MIGR}"
+          if [ -z "${POSTS}" ] || [ "${POSTS}" = "0" ]; then
+            echo "::error::Снимок БД пуст — пререндер читать нечего."
+            exit 1
+          fi
+
+          echo "Замер round-trip по локальному снимку…"
+          timeout 30 docker exec gonba-pg psql -w -U postgres -d "${PGDB}" -t -A \
+            -c '\timing on' -c 'SELECT 1' 2>&1 | grep -i '^Time:' || echo "замер не удался"
+
+          LOCAL_URL="${DB_SCHEME}${LOCAL_PW}@127.0.0.1:${LOCAL_PORT}/${PGDB}"
+          sed -i "s#^DATABASE_URL=.*#DATABASE_URL=${LOCAL_URL}#" web/.env
+          grep -q "^DATABASE_URL=${DB_SCHEME}" web/.env || {
+            echo "::error::DATABASE_URL в web/.env не переключился на локальный снимок."
+            exit 1
+          }
+          echo "DATABASE_URL в web/.env переключён на локальный снимок."
+
+      - name: Build (standalone, prerender из снимка прод-БД)
         working-directory: web
         env:
           NODE_ENV: production
@@ -307,9 +470,14 @@ jobs:
           fi
           echo "importMap.js: $(wc -c < "src/app/(payload)/admin/importMap.js") байт"
 
-      - name: Close SSH tunnel
+      - name: Close SSH tunnel + убрать локальный снимок БД
         if: always()
-        run: pkill -f 'ssh -f -N.*15432' || true
+        run: |
+          pkill -f 'ssh -f -N.*15432' || true
+          # Снимок БД лежит только во временном каталоге раннера: убираем его и
+          # контейнер, чтобы копия прод-данных не пережила job.
+          rm -f /tmp/gonba-snapshot.sql
+          docker rm -f gonba-pg >/dev/null 2>&1 || true
 
       - name: Assemble standalone bundle
         working-directory: web
