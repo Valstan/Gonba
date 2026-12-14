@@ -33,7 +33,11 @@ type Args = {
 }
 
 export default async function Post({ params: paramsPromise }: Args) {
+  const tRender = Date.now()
+  console.log(`[prerender] page start ${new Date().toISOString()}`)
+  const tDraft = Date.now()
   const { isEnabled: draft } = await draftMode()
+  console.log(`[prerender] page draftMode ${Date.now() - tDraft}ms`)
   const { slug = '' } = await paramsPromise
   // Slug из параметра маршрута — **уже декодирован Next** (`readSlugParam`).
   // Повторный `decodeURIComponent` здесь был «вторым разбором уже разобранного»:
@@ -41,7 +45,9 @@ export default async function Post({ params: paramsPromise }: Args) {
   // искался как другой адрес. См. `utilities/slugParam.ts`.
   const slugParam = readSlugParam(slug)
   const url = '/posts/' + slugParam
+  const tQuery = Date.now()
   const post = await queryPostBySlug({ slug: slugParam })
+  console.log(`[prerender] page query ${Date.now() - tQuery}ms render=${Date.now() - tRender}ms ${slugParam}`)
 
   if (!post) return <PayloadRedirects url={url} />
 

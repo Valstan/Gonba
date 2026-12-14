@@ -132,18 +132,26 @@ export const docBySlugFindArgs = (
  */
 export const makeDocBySlugQuery = <T = unknown>(options: DocBySlugOptions) =>
   cache(async ({ slug }: { slug: string }): Promise<T | null> => {
+    // ВРЕМЕННО: инструментация пререндера (диагностика CI-таймаута).
+    const t0 = Date.now()
+    console.log(`[prerender] find start ${slug} ${new Date().toISOString()}`)
     // Черновик — только там, где вызывающий его просит. Читать `draftMode()`
     // там, где его раньше не читали, нельзя: это изменило бы видимость
     // документа (см. политику `drafts`).
+    const tDraft = Date.now()
     const draft = options.drafts ? (await draftMode()).isEnabled : false
+    console.log(`[prerender] draftMode ${Date.now() - tDraft}ms draft=${draft} ${slug}`)
 
     const payload = await getPayload({ config: configPromise })
+    console.log(`[prerender] getPayload ${Date.now() - t0}ms ${slug}`)
 
     // pool #040: ретрай против транзиентного сбоя БД. Бросает после ретраев →
     // ISR не кэширует ложный 404; null (0 docs) = реально нет → штатный 404.
+    const tFind = Date.now()
     const result = (await withRetry(() =>
       payload.find(docBySlugFindArgs(options, { slug, draft }) as never),
     )) as { docs?: unknown[] }
+    console.log(`[prerender] find ${Date.now() - tFind}ms total=${Date.now() - t0}ms ${slug}`)
 
     return (result.docs?.[0] as T | undefined) || null
   })
@@ -195,10 +203,17 @@ export const staticParamsFindArgs = (options: StaticParamsOptions): StaticParams
 export const collectionStaticParams = async (
   options: StaticParamsOptions,
 ): Promise<{ slug: string }[]> => {
+  // ВРЕМЕННО: инструментация пререндера (диагностика CI-таймаута).
+  const t0 = Date.now()
   const payload = await getPayload({ config: configPromise })
+  console.log(`[prerender] staticParams getPayload ${Date.now() - t0}ms ${options.collection}`)
+  const tFind = Date.now()
   const result = (await payload.find(staticParamsFindArgs(options) as never)) as {
     docs?: { slug?: string }[]
   }
+  console.log(
+    `[prerender] staticParams find ${Date.now() - tFind}ms total=${Date.now() - t0}ms ${options.collection} docs=${result.docs?.length ?? 0}`,
+  )
 
   const excluded = new Set(options.exclude ?? [])
   const docs = result.docs ?? []
