@@ -390,33 +390,40 @@ jobs:
           echo "Локальный Postgres 17 поднят на порту ${LOCAL_PORT}."
 
           echo "Замер round-trip через туннель (как было раньше)…"
-          T0=$(date +%s%3N)
           docker run --rm --network host -e PGPASSWORD="${PGPASS}" postgres:17 \
-            psql -h 127.0.0.1 -p 15432 -U "${PGUSER}" -d "${PGDB}" -t -A -c 'SELECT 1' >/dev/null
-          T1=$(date +%s%3N)
-          echo "round-trip через туннель: $((T1 - T0)) мс"
+            psql -w -h 127.0.0.1 -p 15432 -U "${PGUSER}" -d "${PGDB}" -t -A \
+            -c '\timing on' -c 'SELECT 1' 2>&1 | grep -i '^Time:' || echo "замер не удался"
 
-          echo "Снимаем дамп прод-БД через туннель…"
-          docker run --rm --network host -e PGPASSWORD="${PGPASS}" postgres:17 \
-            pg_dump -h 127.0.0.1 -p 15432 -U "${PGUSER}" -d "${PGDB}" --no-owner --no-acl > /tmp/gonba-snapshot.sql
-          echo "Дамп: $(du -h /tmp/gonba-snapshot.sql | cut -f1)"
+          # Дамп снимаем НА БОКСЕ: база там локальная, pg_dump не тратит
+          # тысячи round-trip'ов на интроспекцию схемы (126 таблиц). Через
+          # туннель тот же дамп шёл 5,5 минут и не кончался (замер 14.12,
+          # прогон 49314992051). Скрим идёт через SSH в stdout — на боксе не
+          # остаётся ни файла, ни каталога: только чтение базы.
+          echo "Снимаем дамп прод-БД на боксе (локальный сокет) и тянем по SSH…"
+          timeout 600 ssh GONBA "sudo -u postgres pg_dump -d ${PGDB} --no-owner --no-acl" \
+            > /tmp/gonba-snapshot.sql
+          DUMP_BYTES=$(wc -c < /tmp/gonba-snapshot.sql)
+          echo "Дамп: $((DUMP_BYTES / 1024)) КБ"
+          if [ "${DUMP_BYTES}" -lt 10000 ]; then
+            echo "::error::Дамп прод-БД подозрительно мал (${DUMP_BYTES} байт) — снимок не заливаем."
+            exit 1
+          fi
 
-          docker exec -i gonba-pg psql -U postgres -d "${PGDB}" -v ON_ERROR_STOP=1 -q < /tmp/gonba-snapshot.sql
+          docker exec -i gonba-pg psql -w -U postgres -d "${PGDB}" -v ON_ERROR_STOP=1 -q < /tmp/gonba-snapshot.sql
           rm -f /tmp/gonba-snapshot.sql
           echo "Снимок залит в локальную БД."
 
-          POSTS=$(docker exec gonba-pg psql -U postgres -d "${PGDB}" -t -A -c 'SELECT count(*) FROM posts;')
-          MIGR=$(docker exec gonba-pg psql -U postgres -d "${PGDB}" -t -A -c 'SELECT count(*) FROM payload_migrations;')
+          POSTS=$(docker exec gonba-pg psql -w -U postgres -d "${PGDB}" -t -A -c 'SELECT count(*) FROM posts;')
+          MIGR=$(docker exec gonba-pg psql -w -U postgres -d "${PGDB}" -t -A -c 'SELECT count(*) FROM payload_migrations;')
           echo "Проверка снимка: posts=${POSTS} payload_migrations=${MIGR}"
           if [ -z "${POSTS}" ] || [ "${POSTS}" = "0" ]; then
             echo "::error::Снимок БД пуст — пререндер читать нечего."
             exit 1
           fi
 
-          T0=$(date +%s%3N)
-          docker exec gonba-pg psql -U postgres -d "${PGDB}" -t -A -c 'SELECT 1' >/dev/null
-          T1=$(date +%s%3N)
-          echo "round-trip по локальному снимку: $((T1 - T0)) мс"
+          echo "Замер round-trip по локальному снимку…"
+          docker exec gonba-pg psql -w -U postgres -d "${PGDB}" -t -A \
+            -c '\timing on' -c 'SELECT 1' 2>&1 | grep -i '^Time:' || echo "замер не удался"
 
           LOCAL_URL="postgresql://postgres:${LOCAL_PASS}@127.0.0.1:${LOCAL_PORT}/${PGDB}"
           sed -i "s#^DATABASE_URL=.*#DATABASE_URL=${LOCAL_URL}#" web/.env
