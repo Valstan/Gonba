@@ -23,7 +23,7 @@ type Args = {
 
 export async function generateMetadata({ params: paramsPromise }: Args) {
   const { slug = '' } = await paramsPromise
-  const project = await queryProjectBySlug({ slug })
+  const project = await queryProjectBySlug(slug)
   if (!project) return { title: 'Проект не найден' }
 
   return {
@@ -39,7 +39,7 @@ export default async function ProjectPage({ params: paramsPromise }: Args) {
   // slug с буквальным `%` ронял страницу в 500, а slug с буквальным `%XX`
   // искался как другой адрес. См. `utilities/slugParam.ts`.
   const slugParam = readSlugParam(slug)
-  const project = await queryProjectBySlug({ slug: slugParam })
+  const project = await queryProjectBySlug(slugParam)
   if (!project) return notFound()
 
   const payload = await getPayload({ config: configPromise })

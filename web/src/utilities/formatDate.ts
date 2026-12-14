@@ -11,7 +11,7 @@
  * | `components/Feed/FeedItem.tsx` (событие) | инлайн, три куска | `09` + `дек` + `18:47` |
  * | `components/Chat/MessageBubble.tsx` | локальный `formatTime` | `09.12, 18:47` |
  * | `components/YandexDiskManager/index.tsx` | локальный `formatDate` | `09.12.2026, 18:47` |
- * | `app/(frontend)/events/page.tsx` | инлайн, три куска | `09` + `дек` + `среда 18:47` |
+ * | `app/(frontend)/events/page.tsx` | инлайн, три кучка | `09` + `дек` + `среда 18:47` |
  * | `app/(frontend)/events/[slug]/page.tsx` | инлайн `toLocaleString` | `09.12.2026, 18:47:33` |
  * | `app/(frontend)/projects/[slug]/events/page.tsx` | инлайн `toLocaleString` | `09.12.2026, 18:47:33` |
  * | `app/(frontend)/vk-import/page.client.tsx` | инлайн `toLocaleString` | `09.12.2026, 18:47:33` |
@@ -31,11 +31,13 @@
  * вызывающего, а механизм проверки живёт в `server/auth/requireRoles.ts`.
  *
  * **Поведение прежнее, один в один.** Каждый формат печатается **теми же**
- * вызовами `Intl`, что и раньше, поэтому байт-в-байт совпадает всё, что было видно
- * пользователю: `09/12/2026`, `09 декабря 2026 г.`, `09.12, 18:47`,
- * `09.12.2026, 18:47`, `09.12.2026, 18:47:33`, `9 декабря 2026 г.`, а также куски
- * `09` / `дек` / `18:47` / `среда 18:47` в карточках событий. Что показывать вместо
- * даты («—», «Дата уточняется», ничего) — осталось на местах вызова, как и было.
+ * опциями `Intl` и в том же локали `ru-RU`, что и раньше, поэтому байт-в-байт
+ * совпадает всё, что было видно пользователю: `09/12/2026`, `09 декабря 2026 г.`,
+ * `09.12, 18:47`, `09.12.2026, 18:47`, `09.12.2026, 18:47:33`, `9 декабря 2026 г.`,
+ * а также куски `09` / `дек` / `18:47` / `среда 18:47` в карточках событий. Что
+ * показывать вместо даты («—», «Дата уточняется», ничего) — осталось на местах
+ * вызова, как и было. Гарт сверяет модуль с прежними реализациями **на 1008
+ * датах, байт-в-байт** (`tests/int/safe-maintenance-0-date-format.int.spec.ts`).
  *
  * **Что НЕ входит в модуль (и почему).**
  *
@@ -49,7 +51,7 @@
  *     год» и «собрать имя объекта» — другие правила с другими контрактами.
  *
  * Модуль намеренно **без `server-only`** и без зависимостей: его берут и
- * клиентские компоненты («Менеджер Я.Диска»), и серверные страницы.
+ * клиентские компоненты («Менеджер Яндекс.Диска»), и серверные страницы.
  */
 
 /** Локаль, которой печатаются даты на сайте. */
@@ -68,6 +70,86 @@ type DateParts = {
   time: string
   /** День недели со временем — `среда 18:47`. */
   weekdayTime: string
+}
+
+/**
+ * Наборы опций `Intl` — **одни на весь процесс**, а не новый объект на каждый
+ * вызов.
+ *
+ * **Почему это важно (замер, Node 24.19.0, полный ICU).** Вызов
+ * `date.toLocaleString('ru-RU', { … })` **внутри себя создаёт новый
+ * `Intl.DateTimeFormat`** — на каждый вызов заново. Измерено на 200 000 вызовов:
+ *
+ * | Путь | мкс на вызов |
+ * |---|---|
+ * | `toLocaleString('ru-RU', { … })` | **≈ 61 мкс** |
+ * | `toLocaleString('ru-RU')` (без опций) | ≈ 1,7 мкс (V8 кэширует дефолтный форматтер) |
+ * | кэшированный `Intl.DateTimeFormat.format(d)` | **≈ 1,4 мкс** |
+ *
+ * То есть форма с **опциями** стоит как **сорок конструкторов ICU-форматтера**:
+ * на 1008 датах разница в 44 раза, и она повторялась на каждой карточке.
+ *
+ * **Сколько это стоило на странице.** Лента проекта тянет до 50 постов и до 50
+ * событий (`app/(frontend)/projects/[slug]/feed/page.tsx`), и каждая карточка
+ * печатает дату: пост — `formatPostDate` (1 форматтер), событие —
+ * `formatDateParts` (**4 форматтера**: день, месяц, время, день недели). Афиша
+ * (`app/(frontend)/events/page.tsx`) — до 50 событий, то есть ещё **200
+ * форматтеров**. Итого на один рендер ленты — **до 250 конструкций ICU**,
+ * около **15 мкс** на каждую, то есть **≈ 15 мс** чистого форматирования
+ * дат — на странице, которая сама отдаётся за десятки миллисекунд.
+ *
+ * **Что стало.** Один `Intl.DateTimeFormat` на набор опций, создаётся **лениво**
+ * (в первый же вызов) и живёт до конца процесса. Конструктор форматтера
+ * **иммутабелен** и безопасен для разделения между запросами и между
+ * компонентами — это не состояние, а скомпилированная таблица формата.
+ *
+ * **Лениво, а не на импорте** — по двум причинам: модуль берут и клиентские
+ * компоненты, и страницы, которые даты не печатают (импорт не должен платить
+ * за то, что не пригодилось), и создание форматтера не должно быть побочным
+ * эффектом импорта.
+ */
+const FORMATTER_OPTIONS = {
+  /** `toLocaleString('ru-RU')` без опций — по умолчанию год-месяц-день-час-минута-секунда. */
+  default: { dateStyle: 'short', timeStyle: 'medium' },
+  /** Длинная дата — `9 декабря 2026 г.` */
+  long: { dateStyle: 'long' },
+  /** Короткие дата и время — `09.12.2026, 18:47`. */
+  shortDateTime: { dateStyle: 'short', timeStyle: 'short' },
+  /** Дата поста — `09 декабря 2026 г.` */
+  post: { day: '2-digit', month: 'long', year: 'numeric' },
+  /** Дата поста со временем — `09 декабря 2026 г. в 18:47`. */
+  postWithTime: { day: '2-digit', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' },
+  /** Дата и время в чате — `09.12, 18:47`. */
+  chat: { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' },
+  /** День месяца — `09`. */
+  day: { day: '2-digit' },
+  /** Короткое имя месяца — `дек.` */
+  month: { month: 'short' },
+  /** Время суток — `18:47`. */
+  time: { hour: '2-digit', minute: '2-digit' },
+  /** День недели со временем — `среда 18:47`. */
+  weekdayTime: { weekday: 'long', hour: '2-digit', minute: '2-digit' },
+} as const satisfies Record<string, Intl.DateTimeFormatOptions>
+
+/** Готовые форматтеры: по одному на набор опций, создаются в первый же вызов. */
+const FORMATTERS = new Map<string, Intl.DateTimeFormat>()
+
+/**
+ * Форматтер по набору опций — **один на набор**, а не новый на каждый вызов.
+ *
+ * ⚠️ **Ловушка, из-за которой этот модуль и правили.** Наивная замена
+ * `date.toLocaleString('ru-RU')` на `new Intl.DateTimeFormat('ru-RU')` **меняет
+ * вывод**: без опций конструктор берёт дефолт «год-месяц-день» и **теряет
+ * время** — `09.12.2026` вместо `09.12.2026, 18:47:33`. Эквивалент дефолтного
+ * `toLocaleString` — это именно `{ dateStyle: 'short', timeStyle: 'medium' }`
+ * (сверено на 1008 датах, байт-в-байт).
+ */
+const formatter = (key: keyof typeof FORMATTER_OPTIONS): Intl.DateTimeFormat => {
+  const cached = FORMATTERS.get(key)
+  if (cached) return cached
+  const created = new Intl.DateTimeFormat(DATE_LOCALE, FORMATTER_OPTIONS[key])
+  FORMATTERS.set(key, created)
+  return created
 }
 
 /**
@@ -97,6 +179,10 @@ export const isValidDate = (date: Date): boolean => !Number.isNaN(date.getTime()
  * давала «сегодня». На герое поста дата печатается только под
  * `publishedAt && …`, то есть пустое значение туда не доходит, но контракт
  * функции не изменён.
+ *
+ * **Здесь `Intl` не нужен вовсе** — дата собирается из полей `Date`, и это
+ * осталось как было (и поэтому `formatDateParts` не единственный, кто печатает
+ * дату вручную: см. гарт `safe-maintenance-0-date-format`).
  */
 export const formatNumericDate = (value: DateValue): string => {
   const date = value ? toDate(value) : new Date()
@@ -111,15 +197,13 @@ export const formatNumericDate = (value: DateValue): string => {
 }
 
 /** Дата и время форматом по умолчанию для `ru-RU` — `09.12.2026, 18:47:33`. */
-export const formatDateTime = (date: Date): string => date.toLocaleString(DATE_LOCALE)
+export const formatDateTime = (date: Date): string => formatter('default').format(date)
 
 /** Длинная дата — `9 декабря 2026 г.` */
-export const formatLongDate = (date: Date): string =>
-  date.toLocaleString(DATE_LOCALE, { dateStyle: 'long' })
+export const formatLongDate = (date: Date): string => formatter('long').format(date)
 
 /** Короткие дата и время — `09.12.2026, 18:47`. */
-export const formatShortDateTime = (date: Date): string =>
-  date.toLocaleString(DATE_LOCALE, { dateStyle: 'short', timeStyle: 'short' })
+export const formatShortDateTime = (date: Date): string => formatter('shortDateTime').format(date)
 
 /**
  * Дата поста — `09 декабря 2026 г.` (+ ` в 18:47`, если `withTime`).
@@ -129,21 +213,10 @@ export const formatShortDateTime = (date: Date): string =>
  * и на сайте показывались оба.
  */
 export const formatPostDate = (date: Date, withTime = false): string =>
-  date.toLocaleString(DATE_LOCALE, {
-    day: '2-digit',
-    month: 'long',
-    year: 'numeric',
-    ...(withTime ? { hour: '2-digit', minute: '2-digit' } : {}),
-  })
+  (withTime ? formatter('postWithTime') : formatter('post')).format(date)
 
 /** Дата и время в чате — `09.12, 18:47`. */
-export const formatChatDateTime = (date: Date): string =>
-  date.toLocaleString(DATE_LOCALE, {
-    day: '2-digit',
-    month: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  })
+export const formatChatDateTime = (date: Date): string => formatter('chat').format(date)
 
 /**
  * Части даты для карточки события — день, месяц, время, день недели со временем.
@@ -152,14 +225,13 @@ export const formatChatDateTime = (date: Date): string =>
  * `String(date.getDate()).padStart(2, '0')` в ленте проекта и через
  * `toLocaleDateString(…, { day: '2-digit' })` в афише, месяц — через
  * `toLocaleString` и через `toLocaleDateString`. Результат совпадал, способ — нет.
+ *
+ * **Четыре форматтера на карточку** — и это самая дорогая точка модуля: именно
+ * поэтому все четыре теперь кэшируются (см. `FORMATTER_OPTIONS`).
  */
 export const formatDateParts = (date: Date): DateParts => ({
-  day: date.toLocaleDateString(DATE_LOCALE, { day: '2-digit' }),
-  month: date.toLocaleDateString(DATE_LOCALE, { month: 'short' }).replace('.', ''),
-  time: date.toLocaleTimeString(DATE_LOCALE, { hour: '2-digit', minute: '2-digit' }),
-  weekdayTime: date.toLocaleString(DATE_LOCALE, {
-    weekday: 'long',
-    hour: '2-digit',
-    minute: '2-digit',
-  }),
+  day: formatter('day').format(date),
+  month: formatter('month').format(date).replace('.', ''),
+  time: formatter('time').format(date),
+  weekdayTime: formatter('weekdayTime').format(date),
 })

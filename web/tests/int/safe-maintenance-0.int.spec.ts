@@ -210,7 +210,7 @@ describe('#0 — общее правило даёт те же аргументы
     h.findCalls.length = 0
 
     const query = makeDocBySlugQuery({ collection: 'pages', drafts: true })
-    const doc = await query({ slug: 'o-gonbe' })
+    const doc = await query('o-gonbe')
 
     expect(doc).toEqual({ id: 1, title: 'Гоньба' })
     expect(h.findCalls.length).toBeGreaterThan(0)
@@ -231,7 +231,7 @@ describe('#0 — общее правило даёт те же аргументы
     h.findCalls.length = 0
 
     const query = makeDocBySlugQuery({ collection: 'posts', drafts: true })
-    expect(await query({ slug: 'net-takogo' })).toBeNull()
+    expect(await query('net-takogo')).toBeNull()
     expect(h.findCalls.length).toBeGreaterThan(0)
   })
 
@@ -246,7 +246,7 @@ describe('#0 — общее правило даёт те же аргументы
     h.findCalls.length = 0
 
     const service = makeDocBySlugQuery({ collection: 'services', drafts: false })
-    await service({ slug: 'usluga' })
+    await service('usluga')
 
     expect(h.findCalls.at(-1)).toEqual({
       collection: 'services',
@@ -258,7 +258,7 @@ describe('#0 — общее правило даёт те же аргументы
     })
 
     const product = makeDocBySlugQuery({ collection: 'products', drafts: false })
-    await product({ slug: 'tovar' })
+    await product('tovar')
 
     expect(h.findCalls.at(-1)).toEqual({
       collection: 'products',
@@ -279,7 +279,7 @@ describe('#0 — общее правило даёт те же аргументы
 
     const select = { title: true, slug: true }
     const query = makeDocBySlugQuery({ collection: 'projects', drafts: true, depth: 1, select })
-    await query({ slug: 'proekt' })
+    await query('proekt')
 
     expect(h.findCalls.at(-1)).toEqual({
       collection: 'projects',

@@ -28,7 +28,7 @@ function clean(value: unknown): string | null {
 
 export async function GET(request: Request, { params }: RouteParams) {
   const { slug } = await params
-  const project = await queryProjectBySlug({ slug })
+  const project = await queryProjectBySlug(slug)
   if (!project) {
     return Response.json({ error: 'Project not found' }, { status: 404 })
   }
@@ -81,7 +81,7 @@ export async function GET(request: Request, { params }: RouteParams) {
 
 export async function POST(request: Request, { params }: RouteParams) {
   const { slug } = await params
-  const project = await queryProjectBySlug({ slug })
+  const project = await queryProjectBySlug(slug)
   if (!project) {
     return Response.json({ error: 'Project not found' }, { status: 404 })
   }

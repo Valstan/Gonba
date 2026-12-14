@@ -11,7 +11,7 @@ type RouteParams = { params: Promise<{ slug: string }> }
 
 export async function GET(_request: Request, { params }: RouteParams) {
   const { slug } = await params
-  const project = await queryProjectBySlug({ slug })
+  const project = await queryProjectBySlug(slug)
   if (!project) {
     return Response.json({ error: 'Project not found' }, { status: 404 })
   }

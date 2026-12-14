@@ -10,7 +10,7 @@ import { listYandexGalleryFolder, type YandexGalleryItem } from '@/server/integr
 import { yandexPublicGalleryPrefix } from '@/server/integrations/yandex-disk-config'
 import { queryProjectBySlug } from '../../queries'
 import { withRetry } from '@/utilities/withRetry'
-import type { Media as MediaType } from '@/payload-types'
+import { dedupeGalleryEntries, getMediaKey, getMediaResource } from './entries'
 
 // Белый список папок публичной галереи — общее правило (`yandex-disk-config`):
 // раньше оно было написано здесь и в `app/api/projects/[slug]/yadisk-gallery/
@@ -29,7 +29,7 @@ type Args = {
 
 export const generateMetadata = async ({ params }: Args) => {
   const { slug } = await params
-  const project = await queryProjectBySlug({ slug })
+  const project = await queryProjectBySlug(slug)
 
   if (!project) {
     return {
@@ -42,46 +42,9 @@ export const generateMetadata = async ({ params }: Args) => {
   }
 }
 
-type GalleryEntry = { image?: MediaType | number | null; caption?: string | null } | MediaType | number | null | undefined
-
-const isGalleryItem = (value: GalleryEntry): value is { image?: MediaType | number | null; caption?: string | null } => {
-  return typeof value === 'object' && value !== null && 'image' in value
-}
-
-const getMediaResource = (value: GalleryEntry): MediaType | number | null => {
-  if (isGalleryItem(value)) {
-    return value.image || null
-  }
-  return value || null
-}
-
-const getMediaKey = (value: GalleryEntry, index: number) => {
-  const resource = getMediaResource(value)
-  if (typeof resource === 'number') {
-    return `media-id:${resource}`
-  }
-
-  if (resource && typeof resource === 'object') {
-    if (typeof resource.id === 'number') {
-      return `media-id:${resource.id}`
-    }
-    if (typeof resource.yandexPath === 'string' && resource.yandexPath) {
-      return `media-path:${resource.yandexPath}`
-    }
-    if (typeof resource.url === 'string' && resource.url) {
-      return `media-url:${resource.url}`
-    }
-    if (typeof resource.filename === 'string' && resource.filename) {
-      return `media-file:${resource.filename}`
-    }
-  }
-
-  return `media-fallback:${index}`
-}
-
 export default async function ProjectGalleryPage({ params: paramsPromise }: Args) {
   const { slug } = await paramsPromise
-  const project = await queryProjectBySlug({ slug })
+  const project = await queryProjectBySlug(slug)
   if (!project) return notFound()
 
   const payload = await getPayload({ config: configPromise })
@@ -134,10 +97,7 @@ export default async function ProjectGalleryPage({ params: paramsPromise }: Args
     ...eventImages,
   ]
 
-  const deduped = merged.filter((entry, index, all) => {
-    const key = getMediaKey(entry, index)
-    return all.findIndex((candidate, candidateIndex) => getMediaKey(candidate, candidateIndex) === key) === index
-  })
+  const deduped = dedupeGalleryEntries(merged)
 
   // Подгрузка из Яндекс-папки (если задана и проходит whitelist).
   let yandexItems: YandexGalleryItem[] = []

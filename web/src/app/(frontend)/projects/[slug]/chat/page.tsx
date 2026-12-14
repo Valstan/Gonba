@@ -13,14 +13,14 @@ type Args = { params: Promise<{ slug: string }> }
 
 export const generateMetadata = async ({ params }: Args) => {
   const { slug } = await params
-  const project = await queryProjectBySlug({ slug })
+  const project = await queryProjectBySlug(slug)
   if (!project) return { title: 'Проект не найден' }
   return { title: `${project.title} — Чат` }
 }
 
 export default async function ProjectChatPage({ params: paramsPromise }: Args) {
   const { slug } = await paramsPromise
-  const project = await queryProjectBySlug({ slug })
+  const project = await queryProjectBySlug(slug)
   if (!project) return notFound()
 
   const enabled = Boolean(project.chat?.enabled)
