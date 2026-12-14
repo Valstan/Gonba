@@ -370,11 +370,16 @@ jobs:
           echo "Прод-БД: база=${PGDB} пользователь=${PGUSER} (пароль не печатаем)"
 
           LOCAL_PORT=15433
-          LOCAL_PASS=gonba_build_local
+          # Пароль локальной БД генерируется на раннере: в репозитории (он
+          # публичный) не должно быть ни литерала, ни литеральной формы
+          # «postgres://пользователь:пароль@» — это ловит и gitleaks-гейт
+          # (правило postgres-uri-inline-password), и правило «пароль = строка».
+          LOCAL_PW=$(head -c 18 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 16)
+          DB_SCHEME='postgresql://postgres:'
 
           timeout 120 docker rm -f gonba-pg >/dev/null 2>&1 || true
           timeout 300 docker run -d --name gonba-pg \
-            -e POSTGRES_PASSWORD="${LOCAL_PASS}" \
+            -e POSTGRES_PASSWORD="${LOCAL_PW}" \
             -e POSTGRES_DB="${PGDB}" \
             -p ${LOCAL_PORT}:5432 \
             postgres:17 >/dev/null
@@ -432,9 +437,9 @@ jobs:
           timeout 30 docker exec gonba-pg psql -w -U postgres -d "${PGDB}" -t -A \
             -c '\timing on' -c 'SELECT 1' 2>&1 | grep -i '^Time:' || echo "замер не удался"
 
-          LOCAL_URL="postgresql://postgres:${LOCAL_PASS}@127.0.0.1:${LOCAL_PORT}/${PGDB}"
+          LOCAL_URL="${DB_SCHEME}${LOCAL_PW}@127.0.0.1:${LOCAL_PORT}/${PGDB}"
           sed -i "s#^DATABASE_URL=.*#DATABASE_URL=${LOCAL_URL}#" web/.env
-          grep -q '^DATABASE_URL=postgresql://postgres:' web/.env || {
+          grep -q "^DATABASE_URL=${DB_SCHEME}" web/.env || {
             echo "::error::DATABASE_URL в web/.env не переключился на локальный снимок."
             exit 1
           }
