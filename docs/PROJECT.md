@@ -182,6 +182,9 @@ VK через шлюз SARAFAN (read-only, основной путь с 2026-07-
 - `npm test` — интеграционные + e2e
 - `npm run test:int`
 - `npm run test:e2e`
+- `npm run check:lens` — **гейт «линза совпадает с кодом»** (линза `docs/PROJECT_STATE.md` ↔
+  дерево: путь из линзы существует + каждая подсистема описана). В CI он идёт внутри
+  `npm run test:int` → required-чек `web-quality`; отдельно — чтобы прогнать только его.
 
 Payload:
 
