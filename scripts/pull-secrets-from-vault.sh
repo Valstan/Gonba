@@ -33,7 +33,8 @@
 
 set -euo pipefail
 
-VAULT_BASE="${KARMAN_VAULT_BASE:-http://127.0.0.1:3002}"
+# Бокс Sabantuy: КАРМАН слушает 127.0.0.1:3012 (до переезда 20.12 было 3002).
+VAULT_BASE="${KARMAN_VAULT_BASE:-http://127.0.0.1:3012}"
 ENV_FILE="${GONBA_ENV_FILE:-/etc/gonba/gonba.env}"
 CURL_TIMEOUT=10
 
