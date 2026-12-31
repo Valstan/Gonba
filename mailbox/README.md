@@ -13,7 +13,7 @@
 
 - ❌ Писать или коммитить в `brain_matrica/mailboxes/GONBA/to-brain/` — устаревшая папка, brain её больше не принимает.
 - ❌ Архивировать что-либо в `brain_matrica/` — это забота brain'а в его собственном репо.
-- ❌ Выполнять `clone` / `fetch` / `pull` / `checkout` в `brain_matrica` или другом sibling-репо; актуальность входящих проверяется через GitHub API/web.
+- ❌ Выполнять `clone` / `fetch` / `pull` / `checkout` / `switch` / `stash` / `merge` / `rebase` / `reset` / `push` или любые локальные изменения в `brain_matrica` или другом sibling-репо — локальная копия read-only; актуальность входящих проверяется через GitHub API/web. Запись в чужой репо — только по явной заявке и только удалённо: ветка + PR, без коммитов в `main` чужого репо ([D-170](../../brain_matrica/docs/DECISIONS.md), [ADR-0014](../../brain_matrica/adr/0014-write-to-a-foreign-repo-on-request-remotely.md)).
 - ❌ Чистить `mailbox/to-brain/` здесь — MVP без архивации (см. ADR-0001 §Архивация).
 
 ## Формат письма
