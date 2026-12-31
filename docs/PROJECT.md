@@ -79,7 +79,7 @@
 
 **Ручной запуск:**
 ```bash
-curl -X POST http://127.0.0.1:3000/api/vk-auto-sync/trigger \
+curl -X POST http://127.0.0.1:3010/api/vk-auto-sync/trigger \
   -H 'Authorization: Bearer $CRON_SECRET' \
   -H 'Content-Type: application/json' \
   -d '{}'
@@ -129,7 +129,7 @@ curl -X POST http://127.0.0.1:3000/api/vk-auto-sync/trigger \
 - `YANDEX_DISK_MEDIA_PATH` — путь для медиа (по умолчанию `/media`)
 - `NEXT_PUBLIC_SERVER_URL` — публичный base URL
 - `PAYLOAD_PUBLIC_SERVER_URL` — публичный base URL для Payload
-- `PORT` — порт Next.js (обычно 3000)
+- `PORT` — порт Next.js (локально обычно 3000; на проде в `gonba.service` — 3010, 3000 на боксе Sabantuy занят)
 - `DEEPSEEK_API_KEY` — runtime-секрет для best-effort классификации VK-постов (D-024); на проде приходит из KARMAN Vault. **На 2026-08-25 не задан** — классификатор мягко деградирует в «привязка источника»
 - `DEEPSEEK_BASE_URL` — переопределение адреса API (умолч. `https://api.deepseek.com`); нужно только для прокси или мока
 - `VK_CLASSIFIER_MODEL` — модель chat/completions (по умолчанию `deepseek-v4-flash`; `deepseek-v4-pro` для более сложной маршрутизации)

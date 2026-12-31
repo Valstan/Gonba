@@ -11,4 +11,4 @@ ExecStart=/usr/bin/curl --fail --silent --show-error --max-time 600 -X POST \
   -H "Authorization: Bearer ${CRON_SECRET}" \
   -H "Content-Type: application/json" \
   --data "{}" \
-  http://127.0.0.1:3000/api/vk-auto-sync/trigger
+  http://127.0.0.1:3010/api/vk-auto-sync/trigger

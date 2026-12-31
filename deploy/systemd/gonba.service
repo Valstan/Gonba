@@ -21,7 +21,8 @@ EnvironmentFile=-/etc/gonba/gonba.env
 # Bootstrap-доступ к recovery vault хранится отдельно от восстанавливаемого env.
 EnvironmentFile=-/etc/gonba/secrets-token.env
 # standalone server.js читает HOSTNAME/PORT из env (флагов --hostname/--port нет)
-Environment=PORT=3000
+# Бокс Sabantuy: у GONBA свой порт 3010 (3000 занят жильцом Sabantuy).
+Environment=PORT=3010
 Environment=HOSTNAME=127.0.0.1
 # Профилактика G234: дефолтные 5 с keep-alive у Node короче пула прокси (у nginx
 # upstream keepalive — 60 с), из-за чего прокси шлёт запрос в уже закрытый сокет и

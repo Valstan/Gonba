@@ -751,7 +751,7 @@ jobs:
         run: |
           set -e
           sleep 6
-          STATUS=$(ssh GONBA "curl -s -o /dev/null -w '%{http_code}' --max-time 15 http://127.0.0.1:3000/api/health")
+          STATUS=$(ssh GONBA "curl -s -o /dev/null -w '%{http_code}' --max-time 15 http://127.0.0.1:3010/api/health")
           echo "local /api/health: ${STATUS}"
           [ "${STATUS}" = "200" ] || { echo "::error::local /api/health = ${STATUS}, ожидался 200"; exit 1; }
 
@@ -782,7 +782,7 @@ jobs:
         run: |
           set -e
           MARKER='id="projects"'   # единая витрина проектов на главной
-          BODY=$(ssh GONBA "curl -s --max-time 20 http://127.0.0.1:3000/")
+          BODY=$(ssh GONBA "curl -s --max-time 20 http://127.0.0.1:3010/")
           # `{ grep … || true; }` — без группировки `|| true` съел бы конец
           # конвейера: без матча grep возвращает 1, и под pipefail
           # (defaults.run.shell) шаг умирал бы на конвейере БЕЗ ::error-строки
